@@ -8,9 +8,11 @@ import {
   applyParamsToScript,
   type Asset,
   type BuiltTx,
+  cst,
   type Data,
   deserializeAddress,
   deserializeDatum,
+  type IEvaluator,
   mConStr0,
   type NetworkInput,
   type PartEntry,
@@ -377,13 +379,44 @@ export function agentPaymentParts(o: {
   ];
 }
 
+const REDEEMER_TAGS = ["SPEND", "MINT", "CERT", "REWARD", "VOTE", "PROPOSE"] as const;
+
+/**
+ * An evaluator that runs nothing: it gives every redeemer of the transaction
+ * the same fixed budget, so the transaction reaches the node unevaluated.
+ */
+export function fixedBudgetEvaluator(
+  budget = { mem: 3_000_000, steps: 1_000_000_000 },
+): IEvaluator {
+  return {
+    async evaluateTx(tx: string) {
+      const redeemers = cst.deserializeTx(tx).witnessSet().redeemers()?.values() ?? [];
+      return redeemers.map((r) => ({
+        tag: REDEEMER_TAGS[Number(r.tag())]!,
+        index: Number(r.index()),
+        budget,
+      }));
+    },
+  };
+}
+
+/**
+ * Build the agent's payment. `evaluate: false` skips the local script
+ * evaluation (every redeemer gets a fixed budget), so a violating
+ * transaction can be handed to the node and rejected by the ledger itself.
+ */
 export async function buildAgentPayment(o: {
   provider: Provider;
   network: NetworkInput;
   agent: TxWallet;
   parts: PartEntry[];
+  evaluate?: boolean;
 }): Promise<BuiltTx> {
-  const builder = new TxBuilder({ network: o.network, provider: o.provider });
+  const builder = new TxBuilder({
+    network: o.network,
+    provider: o.provider,
+    ...(o.evaluate === false ? { evaluator: fixedBudgetEvaluator() } : {}),
+  });
   return builder.build(o.parts, { payer: o.agent });
 }
 
@@ -433,4 +466,26 @@ export async function applyPolicy(o: {
     applyAuth: o.settings.params.applyAuth,
   });
   return builder.build(parts, { payer: o.owner });
+}
+
+/** A rejected build or submit: the error text and the scripts' trace output. */
+export type Rejection = { message: string; scriptLogs: string[]; causes: string[] };
+
+/** Collect the error message and every failed script's logs (traces) from an error chain. */
+export function explainRejection(err: unknown): Rejection {
+  const logs: string[] = [];
+  const causes: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (e: unknown) => {
+    if (e === null || typeof e !== "object" || seen.has(e)) return;
+    seen.add(e);
+    if (e !== err && e instanceof Error) causes.push(e.message);
+    const o = e as { failures?: { logs?: string[] }[]; details?: unknown; cause?: unknown };
+    for (const f of o.failures ?? []) logs.push(...(f.logs ?? []));
+    visit(o.details);
+    visit(o.cause);
+  };
+  visit(err);
+  const message = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return { message, scriptLogs: [...new Set(logs)], causes };
 }

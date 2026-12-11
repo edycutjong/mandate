@@ -1,14 +1,17 @@
 //// `settings_bound_limit` — Mandate's delegated withdraw-0 spender rule for a
 //// ContractsLibrary Smart Wallet.
 ////
-//// Day-0 skeleton: proves the wallet core invokes a custom spender script on
-//// every `Spend`. The governed-policy checks are added on top of this shape.
+//// The wallet core runs it on every `Spend` (it is the wallet's only spender).
+//// Unlike the stock rules, its limit is not a script parameter: it reads the
+//// governed `MandatePolicy` from the Mandate Settings reference input, whose
+//// NFT (`settings_policy`, `settings_token_name`) is pinned by parameters.
 
 use cardano/address.{Credential, Script}
 use cardano/assets.{AssetName, PolicyId}
 use cardano/certificate.{Certificate}
 use cardano/transaction.{Transaction}
 use contracts_library/smart_wallet/withdrawal
+use mandate_rule
 
 validator settings_bound_limit(
   wallet: Credential,
@@ -35,7 +38,15 @@ validator settings_bound_limit(
       wallet_token_name,
       own_hash,
       withdrawal.Spender,
-      fn(_t) { settings_policy != settings_token_name },
+      fn(t) {
+        mandate_rule.approve(
+          t,
+          wallet,
+          wallet_token_name,
+          settings_policy,
+          settings_token_name,
+        )
+      },
     )
   }
 
