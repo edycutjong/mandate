@@ -11,6 +11,8 @@ use cardano/certificate.{
   UnregisterCredential,
 }
 use cardano/transaction.{InlineDatum, Input, Output, Transaction, placeholder}
+use contracts_library/settings/spend.{validate_propose}
+use contracts_library/settings/typed.{validate_datum}
 use contracts_library/settings/types.{SettingsDatum}
 use mandate_fixtures.{
   ada, agent, agent_key, as_setting, attacker, default_policy, guardian_key,
@@ -21,8 +23,8 @@ use mandate_fixtures.{
 use mandate_settings.{MandatePolicy}
 use tighten_guard
 use tighten_guard_check.{
-  Loosens, NoProposal, NotSigned, ProposalMalformed, SettingsClosed,
-  SettingsUnreadable, refusal,
+  Loosens, NoProposal, NotSigned, PendingMalformed, ProposalMalformed,
+  SettingsClosed, SettingsUnreadable, refusal,
 }
 
 const guard_hash = #"0000000000000000000000000000000000000000000000000000000a"
@@ -161,12 +163,46 @@ test pass_guardian_overwrites_pending_with_tighter() {
   ) == None
 }
 
-// A malformed pending value (only the owner can write one) does not bind:
-// the guardian's proposal is measured against `current`.
-test pass_guardian_replaces_malformed_pending() {
+// A malformed pending value (only the owner can write one) stops every spend
+// (I11 + I2); replacing it with any valid policy would loosen the mandate, so
+// only the owner may.
+test reason_guardian_cannot_replace_malformed_pending() {
   let before = datum(default_policy(), Some(with_cap(default_policy(), 0)))
   refusal(
     propose_tx(before, with_cap(default_policy(), 20 * ada), guardian_key),
+    guardian_key,
+    owner_key,
+    settings_token,
+  ) == Some(PendingMalformed)
+}
+
+test pass_owner_replaces_malformed_pending() {
+  let before = datum(default_policy(), Some(with_cap(default_policy(), 0)))
+  refusal(
+    propose_tx(before, with_cap(default_policy(), 20 * ada), owner_key),
+    guardian_key,
+    owner_key,
+    settings_token,
+  ) == None
+}
+
+test reason_guardian_malformed_current() {
+  let before = datum(with_cap(default_policy(), 0), None)
+  refusal(
+    propose_tx(before, with_cap(default_policy(), 10 * ada), guardian_key),
+    guardian_key,
+    owner_key,
+    settings_token,
+  ) == Some(SettingsUnreadable)
+}
+
+// With no Settings input there is nothing to protect: the guard's approval
+// only matters as the `propose_auth` of a Settings spend, which is an input.
+test pass_guardian_without_settings_input() {
+  let tx = propose_tx(base(), default_policy(), guardian_key)
+  expect [_, fee] = tx.inputs
+  refusal(
+    Transaction { ..tx, inputs: [fee], outputs: [pay(agent(), 9 * ada)] },
     guardian_key,
     owner_key,
     settings_token,
@@ -347,4 +383,64 @@ test fail_publish_delegates() fail {
 test settings_fixture_is_self_consistent() {
   let own = settings_ref_datum(as_data(base()))
   own.output.address == from_script(settings_policy)
+}
+
+// ------------------------------------------------ as deployed: library + guard
+//
+// Mandate Settings runs the library's `validate_propose` with `propose_auth =
+// Script(tighten_guard)` (authorised when the guard runs as a withdrawal) on
+// the SAME transaction the guard checks. The library alone admits a guardian
+// loosening (it checks shape and timing only); the guard is what refuses it.
+
+fn deployed(proposed: MandatePolicy, signer: ByteArray, with_guard: Bool) {
+  let before = base()
+  let tx = propose_tx(before, proposed, signer)
+  let tx = Transaction {
+    ..tx,
+    withdrawals: if with_guard {
+      [Pair(Script(guard_hash), 0)]
+    } else {
+      []
+    },
+  }
+  let library = validate_propose(
+    Script(guard_hash),
+    10_000,
+    Some(before),
+    0,
+    settings_ref_datum(as_data(before)).output_reference,
+    tx,
+    validate_datum,
+  )
+  (library, refusal(tx, guardian_key, owner_key, settings_token))
+}
+
+test pass_deployed_guardian_tightens() {
+  deployed(with_cap(default_policy(), 10 * ada), guardian_key, True) == (
+    True,
+    None,
+  )
+}
+
+test reason_deployed_guardian_loosens_only_guard_refuses() {
+  deployed(with_cap(default_policy(), 50 * ada), guardian_key, True) == (
+    True,
+    Some(Loosens),
+  )
+}
+
+test pass_deployed_owner_loosens() {
+  deployed(with_cap(default_policy(), 50 * ada), owner_key, True) == (
+    True,
+    None,
+  )
+}
+
+test fail_deployed_proposal_without_the_guard() {
+  let (library, _) = deployed(
+    with_cap(default_policy(), 10 * ada),
+    guardian_key,
+    False,
+  )
+  !library
 }

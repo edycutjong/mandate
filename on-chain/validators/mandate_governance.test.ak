@@ -1,9 +1,15 @@
 //// I9 governed change (attack class A3): the stock contracts-library Settings
 //// checks (`validate_propose`, `validate_apply`, `validate_close` with the
-//// `settings_typed` admissibility predicate), parameterised as Mandate deploys
-//// its policy Settings: propose_auth = guardian key, apply_auth = owner key,
-//// one-hour apply delay. Mandate adds no code here; these tests pin down who
-//// can change the policy, and when.
+//// `settings_typed` admissibility predicate) with KEY credentials: propose_auth
+//// = guardian key, apply_auth = owner key, one-hour apply delay. Mandate adds
+//// no code here; these tests pin down the library's who-and-when checks.
+////
+//// As deployed, Mandate Settings' propose_auth is `Script(tighten_guard)`
+//// instead (I10): the owner may then propose too, and a guardian proposal
+//// must tighten. That path is tested in `tighten_guard.test.ak` ("as deployed"
+//// tests run `validate_propose` and the guard on the same transaction) and on
+//// the devnet. The apply and close tests here apply unchanged (apply_auth =
+//// owner key in both).
 ////
 //// Every negative is a differential pair: the same transaction is accepted
 //// with the authorised signer (or at the allowed time) and rejected otherwise,
@@ -187,6 +193,12 @@ test pass_owner_closes_settings() {
 
 test fail_agent_cannot_close_settings() {
   !close(agent_key)
+}
+
+// Close is gated by apply_auth (the owner key) in the library, so the
+// guardian cannot close Settings whatever propose_auth is.
+test fail_guardian_cannot_close_settings() {
+  !close(guardian_key)
 }
 
 // ------------------------------------------- shape-only admissibility

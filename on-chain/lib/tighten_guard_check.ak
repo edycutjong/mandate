@@ -34,6 +34,9 @@ pub type Refusal {
   SettingsUnreadable
   /// The continuation carries no pending proposal.
   NoProposal
+  /// A pending proposal on the input is malformed: every spend is stopped
+  /// (I11 + I2), and only the owner may replace it.
+  PendingMalformed
   /// The proposed policy fails I2 (fail closed: it could brick the mandate).
   ProposalMalformed
   /// The proposed policy is looser than the policy in force.
@@ -47,6 +50,8 @@ pub fn message(refusal: Refusal) -> String {
     SettingsClosed -> @"guard: the guardian may not close Settings"
     SettingsUnreadable -> @"guard: Settings datum unreadable"
     NoProposal -> @"guard: no pending proposal"
+    PendingMalformed ->
+      @"guard: only the owner may replace a malformed pending proposal"
     ProposalMalformed -> @"guard: proposed policy malformed or out of bounds"
     Loosens -> @"guard: the guardian may only tighten the mandate"
   }
@@ -65,22 +70,29 @@ pub fn no_looser(next: MandatePolicy, base: MandatePolicy) -> Bool {
   }
 }
 
-/// The policy a guardian proposal is measured against: the policy in force
-/// (I11: the stricter of `current` and a valid pending `next`). Measuring
-/// against `current` alone would let a guardian key overwrite its own pending
-/// freeze with the old policy, i.e. undo the freeze.
-fn in_force(datum: SettingsDatum) -> Option<MandatePolicy> {
+/// What a guardian proposal is measured against.
+type InForce {
+  /// The policy in force (I11: the stricter of `current` and a valid pending
+  /// `next`). Measuring against `current` alone would let a guardian key
+  /// overwrite its own pending freeze with the old policy, i.e. undo it.
+  InForce(MandatePolicy)
+  /// `current` is not a valid policy.
+  CurrentInvalid
+  /// A pending `next` is not a valid policy, so every spend is stopped:
+  /// replacing it with any valid policy would loosen the mandate.
+  PendingInvalid
+}
+
+fn in_force(datum: SettingsDatum) -> InForce {
   when parse_policy(datum.current) is {
-    Invalid(_) -> None
+    Invalid(_) -> CurrentInvalid
     Valid(current) ->
       when datum.next is {
-        None -> Some(current)
+        None -> InForce(current)
         Some(pending) ->
           when parse_policy(pending) is {
-            Valid(p) -> Some(stricter(current, p))
-            // A malformed pending value (only the owner can write one) does
-            // not bind; measure against `current`.
-            Invalid(_) -> Some(current)
+            Valid(p) -> InForce(stricter(current, p))
+            Invalid(_) -> PendingInvalid
           }
       }
   }
@@ -128,8 +140,9 @@ fn check_settings_input(
       when (settings_datum_of(input.output), settings_datum_of(out)) is {
         (Some(before), Some(after)) ->
           when in_force(before) is {
-            None -> Some(SettingsUnreadable)
-            Some(base) ->
+            CurrentInvalid -> Some(SettingsUnreadable)
+            PendingInvalid -> Some(PendingMalformed)
+            InForce(base) ->
               when after.next is {
                 None -> Some(NoProposal)
                 Some(next) ->
