@@ -33,6 +33,20 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Agents (planner + critic) and the demo ---
+
+# Injection-memo demo: devnet by default, --preprod for Cardano preprod, --cap <ADA> for the guardian's cap
+demo *ARGS:
+    @just -f off-chain/Justfile demo {{ARGS}}
+
+# Deploy Mandate to Cardano preprod once (owner-run, funded deployer key in ~/.config/cardano/)
+deploy-preprod:
+    @just -f off-chain/Justfile deploy-preprod
+
+# The Critic's offline evals (no devnet needed)
+eval-agents:
+    @just -f off-chain/Justfile eval-agents
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
