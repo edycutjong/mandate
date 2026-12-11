@@ -8,3 +8,4 @@ export * from "./settings.js";
 export * from "./wallet.js";
 export * from "./spend.js";
 export * from "./attacks.js";
+export * from "./guard.js";

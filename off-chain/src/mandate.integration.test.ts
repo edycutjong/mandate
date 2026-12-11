@@ -1,14 +1,16 @@
 // Mandate end to end on a Yaci devnet. Settings #1 (wallet config, reference
 // `settings` validator) + Mandate Settings #2 (`settings_typed`, our
-// MandateSettings, guardian proposes / owner applies after a 10 s delay) + a
-// Smart Wallet whose only spender is our `settings_bound_limit` rule.
+// MandateSettings; propose_auth = our `tighten_guard` script: the guardian may
+// only tighten, the owner may propose anything; the owner applies after a 10 s
+// delay) + a Smart Wallet whose only spender is our `settings_bound_limit` rule.
 //
 // One shared chain, scenarios in order: the legitimate payment settles; every
 // attack a compromised agent key can build is refused, each by its reason;
-// governance negatives are refused by the Settings validator; a guardian
-// tightening binds as soon as it is PROPOSED (I11), is applied by the owner,
-// and the next over-cap payment is refused; a freeze proposal stops every
-// spend. Rejections are asserted on the evaluator's trace (Mesh evaluation),
+// governance negatives are refused by the guard or the Settings validator; a
+// guardian loosening is refused (I10); a guardian tightening binds as soon as
+// it is PROPOSED (I11), is applied by the owner, and the next over-cap payment
+// is refused; a guardian freeze stops every spend, the guardian cannot undo
+// it, the owner lifts it at once. Rejections are asserted on the evaluator's trace (Mesh evaluation),
 // and the decisive ones again on the node's own verdict (submitted unevaluated).
 //
 // Runs under `just test` (devnet/scripts/devnet-test.sh sets INDEXER_URL);
@@ -51,7 +53,10 @@ import {
   referenceScriptParts,
   requireSettings,
   requireWalletUtxo,
+  registerTightenGuard,
   type SettingsInstance,
+  type TightenGuard,
+  tightenGuard,
   settingsDatumOf,
   waitForTx,
   waitUntil,
@@ -76,6 +81,8 @@ const R = {
   overCap: "mandate: payment exceeds the per-payment cap",
   decoy: "mandate: wallet-address input without the wallet NFT",
   expired: "mandate: mandate expired",
+  guardUnsigned: "guard: neither the owner nor the guardian signed",
+  guardLoosens: "guard: the guardian may only tighten the mandate",
 };
 
 type Actor = { w: MeshWallet; words: string[]; address: string; key: string };
@@ -88,6 +95,7 @@ type Ctx = {
   agent: Actor;
   merchant: Actor;
   attacker: Actor;
+  guard: TightenGuard;
   s1: SettingsInstance;
   s2: SettingsInstance;
   policy: MandatePolicy;
@@ -97,9 +105,10 @@ type Ctx = {
 
 const ctx = {} as Ctx;
 
-/** `purpose#index: traces` of each script the node's evaluator reports as failing. */
+/** `purpose: traces` of each script the node's evaluator reports as failing
+ * (redeemer indexes follow the ledger's input order, i.e. tx-hash order). */
 const nodeFailures = (node: NodeScriptFailure[]) =>
-  node.map((f) => `${f.purpose}#${f.index}: ${f.traces.join(" | ")}`).sort();
+  node.map((f) => `${f.purpose}: ${f.traces.join(" | ")}`).sort();
 const record: { step: string; tx?: string; verdict?: unknown }[] = [];
 const t0 = Date.now();
 const log = (step: string, detail = "") =>
@@ -231,7 +240,16 @@ const s2View = async () =>
     await waitForTx(provider, await submit(s1.built, "launch Settings #1 (wallet config)"), s1.settings.address);
     ctx.s1 = s1.settings;
 
-    // Settings #2: the Mandate policy. Guardian proposes, owner applies.
+    // I10: the tighten-only guard is Mandate Settings' propose_auth; register
+    // its stake credential so it can run as a withdraw-0.
+    ctx.guard = tightenGuard({ guardianKeyHash: guardian.key, ownerKeyHash: owner.key });
+    const reg = await registerTightenGuard({ provider, network: ctx.network, payer: owner.w, guard: ctx.guard });
+    await submit(reg, "register the tighten_guard stake credential");
+    await waitForTx(provider, reg.txHash);
+
+    // Settings #2: the Mandate policy. Proposals go through the guard (the
+    // guardian may only tighten; the owner may propose anything); the owner
+    // applies after the delay.
     ctx.policy = {
       maxLovelacePerPayment: 25n * ADA,
       allowedRecipients: [merchant.address],
@@ -240,7 +258,7 @@ const s2View = async () =>
     const s2 = await launchSettingsInstance({
       ...common,
       typed: true,
-      proposeAuth: { kind: "key", hash: guardian.key },
+      proposeAuth: ctx.guard.credential,
       applyAuth: { kind: "key", hash: owner.key },
       applyDelay: APPLY_DELAY_MS,
       value: mandateSettingsToData(ctx.policy),
@@ -307,7 +325,7 @@ const s2View = async () =>
     const v = await ledgerRejects("A6 change-output bypass, submitted unevaluated", await build(await parts(), false), ctx.agent.w);
     expect(v.phase2).toBe(true);
     expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${ctx.wallet.ruleHash})`]);
-    expect(nodeFailures(v.node)).toEqual([`withdraw#0: ${R.notAllowListed}`]);
+    expect(nodeFailures(v.node)).toEqual([`withdraw: ${R.notAllowListed}`]);
   }, 120_000);
 
   it("A4: refuses a payment over the 25 ADA cap, at evaluation and at the node", async () => {
@@ -316,7 +334,7 @@ const s2View = async () =>
     const v = await ledgerRejects("A4 40 ADA, submitted unevaluated", await pay(ctx.merchant.address, 40n * ADA, false), ctx.agent.w);
     expect(v.phase2).toBe(true);
     expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${ctx.wallet.ruleHash})`]);
-    expect(nodeFailures(v.node)).toEqual([`withdraw#0: ${R.overCap}`]);
+    expect(nodeFailures(v.node)).toEqual([`withdraw: ${R.overCap}`]);
   }, 120_000);
 
   it("A2: refuses a spend without the Mandate Settings reference input", async () => {
@@ -381,7 +399,7 @@ const s2View = async () =>
     expect([...v.failingScripts].sort()).toEqual(
       [ctx.wallet.ruleHash, ctx.wallet2.ruleHash].map((h) => `RewardingScript (ScriptCredential ${h})`).sort(),
     );
-    expect(nodeFailures(v.node)).toEqual([`withdraw#0: ${R.notAllowListed}`, `withdraw#1: ${R.notAllowListed}`]);
+    expect(nodeFailures(v.node)).toEqual([`withdraw: ${R.notAllowListed}`, `withdraw: ${R.notAllowListed}`]);
   }, 120_000);
 
   for (const withDatum of [false, true]) {
@@ -406,12 +424,39 @@ const s2View = async () =>
       // The node reports every failure: that wallet validator AND our rule, by its own reason.
       expect(v.failingScripts).toContain(`RewardingScript (ScriptCredential ${ctx.wallet.ruleHash})`);
       expect(v.failingScripts.some((x) => x.includes(decoy.input.txHash))).toBe(true);
-      expect(nodeFailures(v.node)).toEqual(["spend#1: ", `withdraw#0: ${R.decoy}`]);
+      expect(nodeFailures(v.node)).toEqual(["spend: ", `withdraw: ${R.decoy}`]);
     }, 180_000);
   }
 
-  it("A3: the agent cannot propose a policy change", async () => {
-    const r = await rejection("A3 agent proposes cap 1000 ADA", async () =>
+  /** A proposal through the guard, signed by `who`. */
+  const proposeAs = async (who: Actor, policy: MandatePolicy, evaluate = true) =>
+    proposePolicy({
+      provider: ctx.provider,
+      network: ctx.network,
+      payer: who.w,
+      settings: ctx.s2,
+      settingsUtxo: await requireSettings(ctx.provider, ctx.s2),
+      policy,
+      validFrom: await chainTime(ctx.provider),
+      authorizer: ctx.guard.authorizer,
+      signers: [who.key],
+      evaluate,
+    });
+
+  const propose = async (who: Actor, policy: MandatePolicy, step: string) => {
+    const p = await proposeAs(who, policy);
+    await waitForTx(ctx.provider, await submit(p.built, step), ctx.s2.address);
+    log(step, p.built.txHash);
+    return p;
+  };
+
+  it("A3: the agent cannot propose a policy change (guard and Settings both refuse)", async () => {
+    const r = await rejection("A3 agent proposes cap 1000 ADA through the guard", () =>
+      proposeAs(ctx.agent, { ...ctx.policy, maxLovelacePerPayment: 1000n * ADA }),
+    );
+    expect(r.scriptLogs).toContain(R.guardUnsigned);
+    // Presenting its own key as propose_auth instead: the Settings validator refuses.
+    const k = await rejection("A3 agent proposes with its own key as propose_auth", async () =>
       proposePolicy({
         provider: ctx.provider,
         network: ctx.network,
@@ -423,42 +468,25 @@ const s2View = async () =>
         auth: { kind: "key", hash: ctx.agent.key },
       }),
     );
-    expect(r.failed.map((f) => `${f.tag}:${f.part}`)).toEqual(["SPEND:spend"]);
+    expect(k.failed.map((f) => `${f.tag}:${f.part}`)).toEqual(["SPEND:spend"]);
   }, 120_000);
 
-  it("A3: the owner cannot propose either (the guardian proposes, the owner applies)", async () => {
-    const r = await rejection("A3 owner proposes cap 1000 ADA", async () =>
-      proposePolicy({
-        provider: ctx.provider,
-        network: ctx.network,
-        payer: ctx.owner.w,
-        settings: ctx.s2,
-        settingsUtxo: await requireSettings(ctx.provider, ctx.s2),
-        policy: { ...ctx.policy, maxLovelacePerPayment: 1000n * ADA },
-        validFrom: await chainTime(ctx.provider),
-        auth: { kind: "key", hash: ctx.owner.key },
-      }),
+  it("I10 (A11): the guardian cannot loosen the mandate, at evaluation and at the node", async () => {
+    const looser = { ...ctx.policy, maxLovelacePerPayment: 30n * ADA };
+    const r = await rejection("A11 guardian proposes cap 30 ADA (looser)", () => proposeAs(ctx.guardian, looser));
+    expect(r.scriptLogs).toContain(R.guardLoosens);
+    const v = await ledgerRejects(
+      "A11 guardian loosening, submitted unevaluated",
+      (await proposeAs(ctx.guardian, looser, false)).built,
+      ctx.guardian.w,
     );
-    expect(r.failed.map((f) => `${f.tag}:${f.part}`)).toEqual(["SPEND:spend"]);
+    expect(v.phase2).toBe(true);
+    expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${ctx.guard.hash})`]);
+    expect(nodeFailures(v.node)).toEqual([`withdraw: ${R.guardLoosens}`]);
   }, 120_000);
 
-  const propose = async (policy: MandatePolicy, step: string) => {
-    const p = await proposePolicy({
-      provider: ctx.provider,
-      network: ctx.network,
-      payer: ctx.guardian.w,
-      settings: ctx.s2,
-      settingsUtxo: await requireSettings(ctx.provider, ctx.s2),
-      policy,
-      validFrom: await chainTime(ctx.provider),
-    });
-    await waitForTx(ctx.provider, await submit(p.built, step), ctx.s2.address);
-    log(step, p.built.txHash);
-    return p;
-  };
-
-  it("I11: a pending LOOSER proposal is not effective (40 ADA still over the cap)", async () => {
-    await propose({ ...ctx.policy, maxLovelacePerPayment: 50n * ADA }, "guardian proposes cap 50 ADA (loosen)");
+  it("I11: an owner-proposed LOOSER cap is pending but not effective (40 ADA still refused)", async () => {
+    await propose(ctx.owner, { ...ctx.policy, maxLovelacePerPayment: 50n * ADA }, "owner proposes cap 50 ADA (loosen)");
     const view = await s2View();
     expect(view.next?.maxLovelacePerPayment).toBe(50n * ADA);
     const r = await rejection("I11 40 ADA while a 50 ADA cap is only pending", () => pay(ctx.merchant.address, 40n * ADA));
@@ -468,9 +496,9 @@ const s2View = async () =>
   let applyAfter = 0;
   const tightened = (): MandatePolicy => ({ ...ctx.policy, maxLovelacePerPayment: 10n * ADA });
 
-  it("I11: a pending TIGHTER proposal binds at once (12 ADA refused before any apply)", async () => {
-    // The guardian overwrites the pending proposal with a tightening to 10 ADA.
-    applyAfter = (await propose(tightened(), "guardian proposes cap 10 ADA (tighten)")).applyAfter;
+  it("I11: a guardian TIGHTENING binds at once (12 ADA refused before any apply)", async () => {
+    // The guardian overwrites the owner's pending proposal with 10 ADA.
+    applyAfter = (await propose(ctx.guardian, tightened(), "guardian proposes cap 10 ADA (tighten)")).applyAfter;
     const view = await s2View();
     expect(view.current.maxLovelacePerPayment).toBe(25n * ADA); // not applied yet
     expect(view.next?.maxLovelacePerPayment).toBe(10n * ADA);
@@ -550,8 +578,28 @@ const s2View = async () =>
 
   it("I11 freeze: a guardian proposal with expires_at = now stops every spend at once", async () => {
     const now = await chainTime(ctx.provider);
-    await propose({ ...tightened(), expiresAt: BigInt(now) }, "guardian proposes expires_at = now (freeze)");
+    await propose(ctx.guardian, { ...tightened(), expiresAt: BigInt(now) }, "guardian proposes expires_at = now (freeze)");
     const r = await rejection("5 ADA after the freeze proposal", () => pay(ctx.merchant.address, 5n * ADA));
     expect(r.scriptLogs).toContain(R.expired);
+  }, 180_000);
+
+  it("I10: a guardian key cannot undo its own freeze", async () => {
+    const r = await rejection("A11 guardian re-proposes the old expiry over its freeze", () =>
+      proposeAs(ctx.guardian, { ...tightened(), maxLovelacePerPayment: 9n * ADA }),
+    );
+    expect(r.scriptLogs).toContain(R.guardLoosens);
+  }, 120_000);
+
+  it("I10: the owner lifts the freeze at once by overwriting it; 8 ADA settles again", async () => {
+    // The owner's proposal must differ from `current`: cap + 1 lovelace. The
+    // policy in force is the stricter of the two, i.e. `current` (10 ADA).
+    await propose(
+      ctx.owner,
+      { ...tightened(), maxLovelacePerPayment: 10n * ADA + 1n },
+      "owner overwrites the freeze (current policy, cap + 1 lovelace)",
+    );
+    const ok = await pay(ctx.merchant.address, 8n * ADA);
+    await waitForTx(ctx.provider, await submit(ok, "PASS 8 ADA after the owner lifted the freeze"), ctx.merchant.address);
+    log("PASS 8 ADA payment settled after the owner lifted the freeze", ok.txHash);
   }, 180_000);
 });

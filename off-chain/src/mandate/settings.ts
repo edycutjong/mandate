@@ -10,6 +10,7 @@ import {
   type BuiltTx,
   type Data,
   deserializeDatum,
+  guard,
   mConStr,
   mConStr0,
   type NetworkInput,
@@ -237,6 +238,8 @@ export async function proposePolicy(o: {
   validFrom: number;
   auth?: Credential;
   authorizer?: ScriptAuthorizer;
+  /** Extra required signers (e.g. the guardian or owner key a script authorizer checks). */
+  signers?: string[];
   evaluate?: boolean;
 }): Promise<{ built: BuiltTx; applyAfter: number }> {
   const timing = { validFrom: o.validFrom, applyDelay: o.settings.params.applyDelay };
@@ -249,6 +252,7 @@ export async function proposePolicy(o: {
     proposeAuth: o.auth ?? o.settings.params.proposeAuth,
     authorizer: o.authorizer,
   });
+  for (const keyHash of o.signers ?? []) parts.push(guard.pubKey({ keyHash }));
   return {
     built: await buildTx({ ...o, parts }),
     applyAfter: proposalTiming(timing).nextApply,
