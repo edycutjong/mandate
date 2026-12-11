@@ -21,3 +21,8 @@ test:
 clean:
     @rm -rf build/
     @rm -f plutus.json
+
+# Mutation test: weaken each Mandate invariant in turn and check that at least
+# one test fails (about a minute; restores every file it touches).
+mutate:
+    @python3 scripts/mutate.py
