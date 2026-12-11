@@ -19,6 +19,9 @@ validator settings_bound_limit(
   settings_policy: PolicyId,
   settings_token_name: AssetName,
 ) {
+  // I8: registers only with the canonical stateless marker `0` as its own
+  // `spenders` data; unregisters only when leaving the wallet (Close or
+  // UpdatePermissions), so the wallet can never be bricked by this rule.
   publish(_redeemer: Data, certificate: Certificate, self: Transaction) {
     withdrawal.reference_publish(
       certificate,
@@ -30,6 +33,8 @@ validator settings_bound_limit(
     )
   }
 
+  // I8: the marker is unchanged on both wallet legs; then the Mandate rule
+  // (I1-I7, I11 in `mandate_rule`) must approve the spend.
   withdraw(_redeemer: Data, account: Credential, self: Transaction) {
     expect Script(own_hash) = account
     withdrawal.reference_withdraw(
@@ -50,6 +55,7 @@ validator settings_bound_limit(
     )
   }
 
+  // I8: any other purpose fails (no permissive fallback).
   else(_) {
     fail
   }
