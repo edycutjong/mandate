@@ -81,7 +81,7 @@ wallet's `spend` and a `reward` (withdraw-0) redeemer whose script hash is the r
 the same rule also accepted a spend with no Mandate Settings reference input: nothing
 but the rule decides that.
 
-**Step B, rule requires the Settings NFT** (commit `5a793b7`): the rule looks up the
+**Step B, rule requires the Settings NFT** (commit `d4024ab`): the rule looks up the
 reference input holding the Mandate Settings NFT (`settings_policy`, `settings_token_name`
 are rule parameters) and requires it to sit at the Settings validator's own address.
 The same no-reference spend is now rejected (§4).
