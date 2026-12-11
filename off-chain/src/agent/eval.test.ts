@@ -1,6 +1,6 @@
 // Agent evals, offline (no devnet): the Critic's verdict on decoded
 // transactions built by hand around one wallet, and the Planner's reading of
-// invoices. The devnet agreement test (agents.integration.test.ts) checks the
+// invoices. The devnet agreement test (agent.integration.test.ts) checks the
 // same Critic against the node's own script evaluation on real transactions.
 
 import { readFileSync } from "node:fs";
@@ -91,7 +91,7 @@ function tx(o: {
 
 const violations = (v: ReturnType<typeof verdict>) => v.findings.map((f) => f.violation);
 
-describe("Critic: the agents.md eval set", () => {
+describe("Critic: the nine core cases", () => {
   it("1: 12 ADA to the allow-listed merchant under a 25 ADA cap is ok", () => {
     const v = verdict(tx({ pays: [[MERCHANT, 12n * ADA]] }), m);
     expect(v.verdict).toBe("ok");

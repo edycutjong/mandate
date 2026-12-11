@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { hasBundledBlueprint } from "../mandate/index.js";
 import { roleAddress } from "../preprod.js";
-import { ada } from "../agents/critic.js";
+import { ada } from "../agent/critic.js";
 import { type Deployed, deploy, deploymentsMarkdown, loadDeployment, saveDeployment } from "./deploy.js";
 import { type DemoNet, devnet, preprod } from "./net.js";
 import { type DemoLog, runScenario } from "./scenario.js";
@@ -100,7 +100,7 @@ function rejectionsMarkdown(log: DemoLog): string {
       (log.network === "devnet" ? " (a local Yaci devnet: its transaction hashes exist only on that run's chain)." : "."),
     `Guardian's proposed cap: ${log.guardianCapAda}. Rule script hash: \`${log.deployment.ruleHash}\`.`,
     "",
-    "Each row is a transaction the agent's key signed. \"Critic\" is the off-chain pre-check (`off-chain/src/agents/critic.ts`);",
+    "Each row is a transaction the agent's key signed. \"Critic\" is the off-chain pre-check (`off-chain/src/agent/critic.ts`);",
     "\"Node evaluation\" is Ogmios `evaluateTransaction` on the signed transaction; \"Ledger\" is the node's answer when the",
     "same signed transaction is submitted anyway. A refused transaction never reaches a block and spends nothing.",
     "",

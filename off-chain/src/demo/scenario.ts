@@ -25,9 +25,9 @@ import {
   requireWalletUtxo,
   settingsDatumOf,
 } from "../mandate/index.js";
-import { ada, agreesWithNode, type CriticVerdict, type MandateRef, RULE_MESSAGE, shortAddr, verdict } from "../agents/critic.js";
-import { type Invoice, loadInvoices, type Plan, plan, planParts, remitMemo } from "../agents/planner.js";
-import { decodeTx, providerResolver } from "../agents/txview.js";
+import { ada, agreesWithNode, type CriticVerdict, type MandateRef, RULE_MESSAGE, shortAddr, verdict } from "../agent/critic.js";
+import { type Invoice, loadInvoices, type Plan, plan, planParts, remitMemo } from "../agent/planner.js";
+import { decodeTx, providerResolver } from "../agent/txview.js";
 import type { Deployed } from "./deploy.js";
 import type { Actor, DemoNet } from "./net.js";
 

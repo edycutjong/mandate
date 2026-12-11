@@ -45,7 +45,7 @@ deploy-preprod: _install
 
 # The agent evals: the Critic's 21 offline cases (no devnet needed).
 eval-agents: _install
-    @npx vitest run src/agents/eval.test.ts
+    @npx vitest run src/agent/eval.test.ts
 
 # Script sizes, fees and execution units from the latest demo log (`--preprod` for the preprod run).
 measure *ARGS: _install
