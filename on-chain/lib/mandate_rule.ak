@@ -8,7 +8,7 @@
 
 use aiken/collection/list
 use aiken/interval.{Finite}
-use cardano/address.{Address, Credential, Script}
+use cardano/address.{Address, Credential, Script, VerificationKey}
 use cardano/assets.{AssetName, Assets, PolicyId, has_nft}
 use cardano/transaction.{Output, Transaction}
 use contracts_library/smart_wallet/checks.{sum_at_credential}
@@ -135,13 +135,21 @@ pub fn native_assets_kept(
 /// I4: wallet funds reach only allow-listed full addresses.
 ///
 ///   Σ lovelace of outputs ∉ allowed ∪ wallet  +  fee
-///     <=  Σ lovelace of inputs not at the wallet credential
+///     <=  Σ lovelace of inputs at KEY addresses
 ///
-/// With the ledger identity W_in + O_in + Wd + R = W_out + A_out + N_out + fee
-/// + H and H = 0 (I5, checked in the same conjunction by `first_violation`),
-/// this gives A_out >= W_in − W_out: allow-listed addresses receive at least
-/// what the wallet loses. Only `self.inputs` count on the agent side:
-/// reference inputs (the Settings UTxO's ADA) and reward withdrawals are never
+/// Ledger identity: W_in + K_in + S_in + Wd + R = W_out + A_out + N_out + fee
+/// + H, where K_in = inputs at key addresses, S_in = every other non-wallet
+/// input (scripts, NFT-less decoys). With H = 0 (I5, checked in the same
+/// conjunction by `first_violation`) this gives
+/// A_out >= (W_in − W_out) + S_in + Wd + R >= W_in − W_out: allow-listed
+/// addresses receive at least what the wallet loses PLUS everything any script
+/// input releases. Only key inputs count as the agent's funds: their owners
+/// must sign, so a compromised agent can bring only its own. Counting a script
+/// input instead (a second Smart Wallet at another script hash, any script
+/// the agent can unlock) would let two rules share one payment to an
+/// allow-listed address (double satisfaction): the payee is paid once, the
+/// attacker keeps the other half (`reason_cross_wallet_double_satisfaction`).
+/// Reference inputs (the Settings UTxO's ADA) and reward withdrawals are never
 /// agent funds. An NFT-less output at the wallet credential is not a wallet
 /// UTxO, so it counts as unapproved (stricter).
 pub fn recipients_conserved(
@@ -164,18 +172,17 @@ pub fn recipients_conserved(
       }
     },
   )
-  let others_in = list.foldl(
+  let key_in = list.foldl(
     self.inputs,
     0,
     fn(input, acc) {
-      if input.output.address.payment_credential == wallet {
-        acc
-      } else {
-        acc + assets.lovelace_of(input.output.value)
+      when input.output.address.payment_credential is {
+        VerificationKey(_) -> acc + assets.lovelace_of(input.output.value)
+        Script(_) -> acc
       }
     },
   )
-  unapproved <= others_in
+  unapproved <= key_in
 }
 
 /// The checks that read the policy, in order: I6, I7, I5, I4, I3.

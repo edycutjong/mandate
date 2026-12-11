@@ -273,6 +273,33 @@ test reason_reference_input_ada_not_agent_funds() {
   rejects(no_agent_input(), 0, UnapprovedOutflow)
 }
 
+// A reference input needs no signature, so a UTxO at ANY key address (here
+// 100 ADA of someone else's) is never agent funds: the wallet still pays the
+// attacker's 9 ADA "change" and the fee, and the spend is rejected.
+fn key_reference_input() -> Transaction {
+  Transaction {
+    ..payment(merchant(), 10 * ada),
+    inputs: [input(#"bb", wallet_output(200 * ada))],
+    reference_inputs: [
+      settings_ref(default_policy()),
+      input(#"dd", pay(attacker(), 100 * ada)),
+    ],
+    outputs: [
+      pay(merchant(), 10 * ada),
+      wallet_output(180 * ada),
+      pay(attacker(), 9 * ada),
+    ],
+  }
+}
+
+test fail_key_reference_input_not_agent_funds() fail {
+  run(key_reference_input())
+}
+
+test reason_key_reference_input_not_agent_funds() {
+  rejects(key_reference_input(), 0, UnapprovedOutflow)
+}
+
 // The agent may fund fee and change from several of its own inputs.
 fn agent_two_inputs() -> Transaction {
   Transaction {
@@ -389,7 +416,7 @@ test reason_treasury_donation() {
   rejects(donation(), 0, HiddenOutflow)
 }
 
-test fail_hidden_outflow_breaks_conservation() {
+test reason_hidden_outflow_breaks_conservation() {
   let tx = donation()
   // I4 without I5 would approve it; the conjunction does not.
   and {
@@ -566,6 +593,82 @@ test reason_double_satisfaction_second_wallet() {
   rejects(second_wallet(), 0, DecoyWalletInput)
 }
 
+// Cross-wallet double satisfaction: a second Smart Wallet at ANOTHER script
+// hash (its own rule, same agent key, merchant allow-listed in both). Each
+// wallet loses 25 (within its cap); one 26 ADA merchant output would satisfy
+// both rules, and 24 go to the attacker. Wallet B's input is a script input,
+// so it is not the agent's money: rule A counts B's continuation and the
+// attacker's output as unapproved and rejects.
+const other_wallet_hash =
+  #"12121212121212121212121212121212121212121212121212121212"
+
+fn cross_wallet() -> Transaction {
+  let b = fn(lovelace) {
+    Output {
+      ..wallet_output(lovelace),
+      address: from_script(other_wallet_hash),
+      value: assets.from_lovelace(lovelace)
+        |> assets.add(other_wallet_hash, wallet_token, 1),
+    }
+  }
+  Transaction {
+    ..payment(merchant(), 26 * ada),
+    inputs: [
+      input(#"bb", wallet_output(200 * ada)),
+      input(#"b3", b(200 * ada)),
+      input(#"cc", pay(agent(), 10 * ada)),
+    ],
+    outputs: [
+      pay(merchant(), 26 * ada),
+      pay(attacker(), 24 * ada),
+      wallet_output(175 * ada),
+      b(175 * ada),
+      pay(agent(), 9 * ada),
+    ],
+  }
+}
+
+test fail_cross_wallet_double_satisfaction() fail {
+  run(cross_wallet())
+}
+
+test reason_cross_wallet_double_satisfaction() {
+  let tx = cross_wallet()
+  and {
+    // Each wallet alone is within its cap ...
+    wallet_outflow(tx, Script(wallet_hash), wallet_token) == 25 * ada,
+    // ... and no input at A's credential lacks A's NFT (I6 does not fire).
+    rejects(tx, 0, UnapprovedOutflow),
+  }
+}
+
+// Any script input is no agent funds either: here an unlocked script UTxO of
+// 30 ADA pays the merchant while the wallet's 25 go to the attacker.
+fn script_input_launders() -> Transaction {
+  Transaction {
+    ..payment(merchant(), 30 * ada),
+    inputs: [
+      input(#"bb", wallet_output(200 * ada)),
+      input(#"b4", pay(from_script(#"3434"), 30 * ada)),
+      input(#"cc", pay(agent(), 10 * ada)),
+    ],
+    outputs: [
+      pay(merchant(), 30 * ada),
+      pay(attacker(), 25 * ada),
+      wallet_output(175 * ada),
+      pay(agent(), 9 * ada),
+    ],
+  }
+}
+
+test fail_script_input_not_agent_funds() fail {
+  run(script_input_launders())
+}
+
+test reason_script_input_not_agent_funds() {
+  rejects(script_input_launders(), 0, UnapprovedOutflow)
+}
+
 // The rule sums every wallet UTxO of the tx, never "the" input. (Two UTxOs
 // with the same unique NFT cannot exist on chain; this documents the design.)
 fn two_wallet_utxos(each: Int) -> Transaction {
@@ -728,6 +831,8 @@ fn nft_at_wrong_address() -> Transaction {
       )
 }
 
+// Same scenario as `fail_settings_nft_at_wrong_address`; name kept from the
+// Day-0 log (docs/DAY0.md).
 test fail_lookalike_settings_at_wrong_address() fail {
   run(nft_at_wrong_address())
 }
