@@ -8,8 +8,11 @@
 #   just -f off-chain/Justfile pause
 #   just -f off-chain/Justfile unpause
 
+# Verbose traces stay in the compiled scripts: a rejected spend then reports
+# which Mandate invariant it broke (e.g. "mandate: payment exceeds the
+# per-payment cap"), through MeshJS evaluation and in the tests.
 build:
-    @aiken build
+    @aiken build --trace-level verbose
     @cp -f plutus.json ../blueprint/plutus.json
 
 test:
