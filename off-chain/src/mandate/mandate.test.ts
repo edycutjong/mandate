@@ -1,0 +1,156 @@
+// Offline unit tests of the Mandate off-chain codecs and parsers (no devnet).
+
+import { serializeData } from "@meshsdk/core";
+import { settingsDatumToData } from "@contracts-library/meshjs";
+import { describe, expect, it } from "vitest";
+import { hasBundledBlueprint } from "./chain.js";
+import { tightenGuard } from "./guard.js";
+import {
+  decodeMandateSettings,
+  mandateSettingsToData,
+  type MandatePolicy,
+  settingsDatumOf,
+} from "./settings.js";
+import { explainRejection, ledgerVerdict, nodeEvaluation, subtractLovelace } from "./spend.js";
+import { mandateRuleScript, paymentKeyHash } from "./wallet.js";
+
+// Two preprod role addresses of this project (public data).
+const MERCHANT =
+  "addr_test1qznka80k4n05swmkm3mtska5qjyjadz72w0ppxcw9pcmadtmrye8qw7c8g3hvq9d6muj9tz9g5ggk245nzf35pc90was48r7s9";
+const SUPPLIER =
+  "addr_test1qzem6y606et3hcl2evsgzvg2hrt9uymdtl5lkzv6mx9yxvmthc5nvk5wx47jjpsd3gtu4yc287a9mqjd4xpfvaqvtwjqecmsge";
+
+const policy: MandatePolicy = {
+  maxLovelacePerPayment: 25_000_000n,
+  allowedRecipients: [MERCHANT, SUPPLIER],
+  expiresAt: 1_900_000_000_000n,
+};
+
+/** A Settings UTxO carrying `datum` (only the fields the decoders read). */
+const settingsUtxo = (datumCbor: string) =>
+  ({
+    input: { txHash: "00".repeat(32), outputIndex: 0 },
+    output: { address: "addr_test1", amount: [], plutusData: datumCbor },
+  }) as never;
+
+describe("Mandate Settings datum", () => {
+  const cbor = (next: MandatePolicy | null) =>
+    serializeData(
+      settingsDatumToData({
+        current: mandateSettingsToData(policy),
+        next: next ? mandateSettingsToData(next) : null,
+        nextApply: next ? 1_800_000_000_000 : null,
+      }),
+    );
+
+  it("decodes current, and a pending next with its apply time", () => {
+    const tighter = { ...policy, maxLovelacePerPayment: 10_000_000n };
+    const view = decodeMandateSettings(cbor(tighter));
+    expect(view.current).toEqual({
+      maxLovelacePerPayment: 25_000_000n,
+      recipientKeyHashes: [paymentKeyHash(MERCHANT), paymentKeyHash(SUPPLIER)],
+      expiresAt: 1_900_000_000_000n,
+    });
+    expect(view.next?.maxLovelacePerPayment).toBe(10_000_000n);
+    expect(view.nextApply).toBe(1_800_000_000_000);
+    expect(decodeMandateSettings(cbor(null)).next).toBeNull();
+  });
+
+  it("re-encodes the on-chain datum byte for byte (proposals keep `current` exactly)", () => {
+    for (const next of [null, { ...policy, expiresAt: 1n }]) {
+      const original = cbor(next);
+      expect(serializeData(settingsDatumToData(settingsDatumOf(settingsUtxo(original))))).toBe(original);
+    }
+  });
+
+  it("refuses a datum that is not a MandateSettings record", () => {
+    const wrong = serializeData(settingsDatumToData({ current: 42n, next: null, nextApply: null }));
+    expect(() => decodeMandateSettings(wrong)).toThrow(/not a MandateSettings record/);
+  });
+});
+
+describe("payment arithmetic", () => {
+  it("takes lovelace off the lovelace entry only", () => {
+    const amount = [
+      { unit: "lovelace", quantity: "200000000" },
+      { unit: "ab".repeat(28) + "01", quantity: "1" },
+    ];
+    expect(subtractLovelace(amount, 12_000_000n)).toEqual([
+      { unit: "lovelace", quantity: "188000000" },
+      { unit: "ab".repeat(28) + "01", quantity: "1" },
+    ]);
+  });
+});
+
+describe("rejection parsing", () => {
+  it("collects traces and failed scripts from a Mesh evaluation error chain", () => {
+    const err = Object.assign(new Error("withdrawal: script evaluation failed"), {
+      details: {
+        failures: [
+          { tag: "REWARD", index: 0, part: "withdrawal", message: "Error evaluated", logs: ["mandate: mandate expired"] },
+        ],
+      },
+    });
+    const r = explainRejection(err);
+    expect(r.scriptLogs).toEqual(["mandate: mandate expired"]);
+    expect(r.failed).toEqual([{ tag: "REWARD", index: 0, part: "withdrawal", label: undefined, message: "Error evaluated" }]);
+  });
+
+  it("reads the ledger's phase-2 verdict and the failing script credentials", () => {
+    const node =
+      'ConwayUtxowFailure (... ValidationTagMismatch (IsValid True) ...) [RewardingScript (ScriptCredential ' +
+      "ab".repeat(28) +
+      ")]";
+    const v = ledgerVerdict({ message: node, scriptLogs: [], failed: [], causes: [] });
+    expect(v.phase2).toBe(true);
+    expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${"ab".repeat(28)})`]);
+  });
+
+  it("reads every failing script and its traces from an Ogmios EvaluateTx failure", async () => {
+    // The shape Yaci Store returns (HTTP 400 wrapping Ogmios' jsonwsp response), as a JSON string.
+    const ogmios = {
+      result: {
+        EvaluationFailure: {
+          code: 3010,
+          data: [
+            { validator: { index: 1, purpose: "spend" }, error: { code: 3012, data: { validationError: "An error has occurred:\n...", traces: [] } } },
+            { validator: { index: 0, purpose: "withdraw" }, error: { code: 3012, data: { validationError: "x", traces: ["mandate: wallet-address input without the wallet NFT"] } } },
+          ],
+        },
+      },
+    };
+    const provider = {
+      evaluateTx: async () => {
+        throw JSON.stringify({ data: { status_code: 400, error: "Bad Request", message: JSON.stringify(ogmios) } });
+      },
+    };
+    expect(await nodeEvaluation(provider, "84a4")).toEqual([
+      { purpose: "spend", index: 1, traces: [], error: "An error has occurred:" },
+      { purpose: "withdraw", index: 0, traces: ["mandate: wallet-address input without the wallet NFT"], error: "x" },
+    ]);
+    expect(await nodeEvaluation({ evaluateTx: async () => [] }, "84a4")).toEqual([]);
+  });
+});
+
+(hasBundledBlueprint() ? describe : describe.skip)("parameterised scripts", () => {
+  const key = (b: string) => b.repeat(28);
+
+  it("the rule's hash depends on every parameter (one rule instance per wallet and Settings)", () => {
+    const base = { walletHash: key("01"), walletTokenName: key("02"), settingsPolicy: key("03"), settingsTokenName: "73657474696e6773" };
+    const hash = (p: typeof base) => mandateRuleScript(p).code;
+    const variants = [
+      { ...base, walletHash: key("04") },
+      { ...base, walletTokenName: key("05") },
+      { ...base, settingsPolicy: key("06") },
+    ];
+    for (const v of variants) expect(hash(v)).not.toBe(hash(base));
+    expect(hash({ ...base })).toBe(hash(base));
+  });
+
+  it("the guard is bound to its guardian and owner, and is the Settings propose_auth credential", () => {
+    const g = tightenGuard({ guardianKeyHash: key("0a"), ownerKeyHash: key("0b") });
+    expect(g.credential).toEqual({ kind: "script", hash: g.hash });
+    expect(g.authorizer.scriptCbor).toBe(g.script.code);
+    expect(tightenGuard({ guardianKeyHash: key("0b"), ownerKeyHash: key("0a") }).hash).not.toBe(g.hash);
+  });
+});
