@@ -12,6 +12,7 @@ import { hasBundledBlueprint } from "./contract.js";
 import {
   applyPolicy,
   agentPaymentParts,
+  PAYMENT_TTL_MS,
   buildAgentPayment,
   decodeMandateSettings,
   depositToWallet,
@@ -42,7 +43,13 @@ const ADA = 1_000_000n;
 
 async function submit(built: BuiltTx): Promise<string> {
   await built.sign();
-  await built.submit();
+  try {
+    await built.submit();
+  } catch (err) {
+    // Print the node's verdict before failing: a refusal is otherwise opaque.
+    console.error("submit refused:", JSON.stringify(explainRejection(err)));
+    throw err;
+  }
   return built.txHash;
 }
 
@@ -179,6 +186,8 @@ async function rejection(attempt: () => Promise<unknown>): Promise<Rejection> {
 
     const payment = async (lovelace: bigint, withMandateRef = true, evaluate = true) => {
       const walletUtxo = (await findWalletUtxo(provider, wallet))!;
+      // A finite validity window (I7), from the latest block.
+      const from = await chainTime(provider);
       return buildAgentPayment({
         provider,
         network,
@@ -191,6 +200,8 @@ async function rejection(attempt: () => Promise<unknown>): Promise<Rejection> {
           agentKeyHash: agentKey,
           payTo: merchant.address,
           lovelace,
+          validFrom: from,
+          validUntil: from + PAYMENT_TTL_MS,
         }),
         evaluate,
       });

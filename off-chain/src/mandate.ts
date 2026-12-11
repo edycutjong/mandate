@@ -346,9 +346,19 @@ function subtractLovelace(amount: Asset[], lovelace: bigint): Asset[] {
 }
 
 /**
+ * Validity window of an agent payment, from the latest block. The rule needs a
+ * finite upper bound (I7), and the ledger only accepts one it can translate to
+ * a slot: about 3k/f slots past the tip, i.e. 300 s on the local Yaci devnet
+ * (k = 100, f = 1, 1 s slots) and 36 h on preprod. Two minutes fits both.
+ */
+export const PAYMENT_TTL_MS = 2 * 60 * 1000;
+
+/**
  * The agent's payment: `walletSpendParts` (M-of-N floor = the agent key, the
  * rule invoked as withdraw-0) plus the Mandate Settings reference input the
- * rule reads. The agent pays the fee and puts up collateral.
+ * rule reads. The agent pays the fee and puts up collateral. The validity
+ * range must be finite: the rule rejects a spend whose upper bound is not, or
+ * reaches past the mandate's `expires_at` (I7).
  */
 export function agentPaymentParts(o: {
   wallet: MandateWallet;
@@ -358,8 +368,10 @@ export function agentPaymentParts(o: {
   agentKeyHash: string;
   payTo: string;
   lovelace: bigint;
-  validFrom?: number;
-  validUntil?: number;
+  /** POSIX ms; at or before the current chain time. */
+  validFrom: number;
+  /** POSIX ms; finite and not after the mandate's `expires_at`. */
+  validUntil: number;
 }): PartEntry[] {
   return [
     walletSpendParts({
