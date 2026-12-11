@@ -92,7 +92,7 @@ The rule rejects a spend with the first violated invariant as its trace
 | I7 | The validity range has a finite upper bound and the latest time it permits is `<= expires_at` (inclusive bound `t <= expires_at`; exclusive `t - 1 <= expires_at`). | `validity range has no upper bound` / `mandate expired` |
 | I8 | Stateless registration: the rule's own `spenders` entry is the marker `0` at registration and unchanged on every spend. | fails inside the library (no Mandate trace) |
 | I9 | Governed change: only a `Propose` authorised by `propose_auth` then an owner `Apply` after the delay changes the policy (stock Settings validator). | fails inside the library (no Mandate trace) |
-| I10 | Tighten-only guardian: `propose_auth = Script(tighten_guard)`; a guardian-signed proposal is no looser than the policy in force and passes I2; the owner may propose anything. | `guard: the guardian may only tighten the mandate` / `guard: proposed policy malformed or out of bounds` / `guard: the guardian may not close Settings` / `guard: neither the owner nor the guardian signed` |
+| I10 | Tighten-only guardian: `propose_auth = Script(tighten_guard)`; a guardian-signed proposal is no looser than the policy in force and passes I2; a malformed pending proposal can only be replaced by the owner; the owner may propose anything. | `guard: the guardian may only tighten the mandate` / `guard: proposed policy malformed or out of bounds` / `guard: only the owner may replace a malformed pending proposal` / `guard: the guardian may not close Settings` / `guard: neither the owner nor the guardian signed` |
 | I11 | Ratchet: the effective policy is the stricter of `current` and a pending `next` (cap = min, allow-list = intersection, expiry = min). A tightening binds as soon as it is proposed; a loosening waits for the owner's apply. A pending `next` that fails I2 stops every spend. | as I2-I7 |
 
 ## Transactions
@@ -118,11 +118,18 @@ The rule rejects a spend with the first violated invariant as its trace
   capped payments, but only to allow-listed payees. The response is a freeze.
 - A rogue guardian can still freeze spending (a past expiry or a smaller
   allow-list binds at once under I11): liveness, never theft. It cannot loosen,
-  cannot propose a malformed policy, cannot close Settings and cannot undo a
-  freeze (I10); the owner lifts a freeze at once by overwriting the proposal.
+  cannot propose a malformed policy and cannot undo a freeze (I10), and cannot
+  close Settings (close needs `apply_auth`, the owner key: I9). The owner
+  overrides a freeze by proposing over it; spending resumes once that proposal
+  is no stricter than `current` (I11 binds the stricter of the two at once).
+- A rogue guardian can also veto: it can overwrite an owner's pending
+  loosening with a tightening before the owner applies it, and re-freeze after
+  every owner overwrite. That too is liveness only. The exit is a guardian
+  rotation: a new Mandate Settings whose guard names a new guardian key, and
+  the owner's wallet `UpdatePermissions` to a rule bound to that Settings.
 - The owner can propose and apply any policy (it is the party the mandate
   protects); a malformed owner proposal stops spending until the owner
-  overwrites it.
+  overwrites it, and only the owner can replace it.
 - An empty intersection of `current` and a pending allow-list is a freeze, not
   an error: no lovelace can leave.
 - The wallet continuation's full address (incl. stake credential) is pinned by

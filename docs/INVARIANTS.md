@@ -4,13 +4,22 @@ Every invariant of `settings_bound_limit` and `tighten_guard` (stated in
 [`spec/mandate.md`](../spec/mandate.md), cited as `// I<n>` in
 `on-chain/lib/mandate_rule.ak`, `on-chain/lib/mandate_settings.ak` and
 `on-chain/lib/tighten_guard_check.ak`) is paired with tests that would fail if
-it were broken, and every attack class with a negative test, in Aiken and again
-end to end on a devnet.
+it were broken, and every attack class with a negative Aiken test. Most
+classes are exercised again end to end on a devnet (table below); A3c, A7, A8,
+A10 and the A2 wrong-address and spent-not-referenced variants are covered in
+Aiken only.
 
 ```
-just test-on-chain                     # aiken check: 150 checks (113 rule + 11 governance + 26 tighten_guard)
-just -f on-chain/Justfile mutate       # 44 mutants, each weakening one invariant
+just test-on-chain                     # aiken check: 158 checks (113 rule + 12 governance + 33 tighten_guard)
+just -f on-chain/Justfile mutate       # 45 mutants, each weakening one invariant
 just test                              # the above, then 20 Yaci devnet e2e scenarios (off-chain/src/mandate.integration.test.ts)
+```
+
+`just test` skips the devnet scenarios when no Yaci devnet can be started;
+`CARDANO_INIT_REQUIRE_DEVNET=1 just test` turns that into a failure, and is how
+the counts in [`TEST-RESULTS.md`](TEST-RESULTS.md) were measured.
+
+```
 ```
 
 ## How a rejection is proven to be for the stated reason
@@ -50,8 +59,8 @@ the validator itself.
 | I6 wallet-input hygiene | `fail_decoy_wallet_address_input`, `reason_decoy_wallet_address_input`, `fail_double_satisfaction_second_wallet`, `reason_double_satisfaction_second_wallet` |
 | I7 expiry | `fail_unbounded_validity`, `reason_unbounded_validity`, `pass_upper_at_expiry`, `fail_upper_after_expiry`, `reason_upper_after_expiry`, `pass_exclusive_upper_one_after_expiry`, `fail_exclusive_upper_two_after_expiry`, `reason_exclusive_upper_two_after_expiry` |
 | I8 stateless registration, purpose dispatch | `pass_register_zero_data`, `fail_register_nonzero_data`, `fail_publish_delegation_certificate`, `pass_unregister_when_removed`, `fail_unregister_while_still_listed`, `fail_withdraw_data_changed`, `fail_withdraw_wrong_credential`, `fail_withdraw_key_credential`, `fail_wrong_purpose` |
-| I9 governed change | `pass_guardian_proposes_tightening`, `fail_agent_cannot_propose`, `fail_owner_cannot_propose`, `fail_propose_skips_apply_delay`, `pass_owner_applies_after_delay`, `fail_guardian_cannot_apply`, `fail_agent_cannot_apply`, `fail_owner_apply_before_delay`, `pass_owner_closes_settings`, `fail_agent_cannot_close_settings` |
-| I10 tighten-only guardian (`tighten_guard`) | `pass_guardian_tightens_cap`, `pass_guardian_keeps_cap_equal`, `pass_guardian_freezes`, `pass_guardian_drops_recipient`, `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_malformed_proposal`, `reason_guardian_empty_allow_list`, `reason_guardian_cannot_undo_pending_freeze`, `pass_guardian_overwrites_pending_with_tighter`, `pass_guardian_replaces_malformed_pending`, `reason_guardian_cannot_close`, `reason_guardian_no_proposal`, `reason_guardian_unreadable_settings`, `reason_decoy_settings_cannot_launder`, `pass_decoy_twin_both_tightened`, `pass_owner_raises_cap`, `reason_agent_cannot_propose`, `pass_validator_guardian_tightens`, `fail_validator_guardian_loosens`, `fail_validator_unsigned`, `pass_publish_registers`, `fail_publish_unregisters`, `fail_publish_delegates` |
+| I9 governed change (the library's key-auth checks; as deployed, propose_auth is the guard, see I10) | `pass_guardian_proposes_tightening`, `fail_agent_cannot_propose`, `fail_owner_cannot_propose`, `fail_propose_skips_apply_delay`, `pass_owner_applies_after_delay`, `fail_guardian_cannot_apply`, `fail_agent_cannot_apply`, `fail_owner_apply_before_delay`, `pass_owner_closes_settings`, `fail_agent_cannot_close_settings`, `fail_guardian_cannot_close_settings` |
+| I10 tighten-only guardian (`tighten_guard`) | `pass_guardian_tightens_cap`, `pass_guardian_keeps_cap_equal`, `pass_guardian_freezes`, `pass_guardian_drops_recipient`, `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_malformed_proposal`, `reason_guardian_empty_allow_list`, `reason_guardian_cannot_undo_pending_freeze`, `pass_guardian_overwrites_pending_with_tighter`, `reason_guardian_cannot_replace_malformed_pending`, `pass_owner_replaces_malformed_pending`, `reason_guardian_malformed_current`, `pass_guardian_without_settings_input`, `reason_guardian_cannot_close`, `reason_guardian_no_proposal`, `reason_guardian_unreadable_settings`, `reason_decoy_settings_cannot_launder`, `pass_decoy_twin_both_tightened`, `pass_owner_raises_cap`, `reason_agent_cannot_propose`, `pass_validator_guardian_tightens`, `fail_validator_guardian_loosens`, `fail_validator_unsigned`, `pass_publish_registers`, `fail_publish_unregisters`, `fail_publish_delegates`; as deployed (the library's `validate_propose` with `propose_auth = Script(tighten_guard)`, on the same transaction as the guard): `pass_deployed_guardian_tightens`, `reason_deployed_guardian_loosens_only_guard_refuses`, `pass_deployed_owner_loosens`, `fail_deployed_proposal_without_the_guard` |
 | I11 ratchet | `pass_no_pending_uses_current`, `fail_pending_tighter_cap_binds_now`, `reason_pending_tighter_cap_binds_now`, `pass_pending_looser_cap_ignored`, `reason_pending_looser_cap_ignored`, `fail_recipient_dropped_by_pending`, `fail_recipient_added_by_pending_not_yet`, `reason_recipient_added_by_pending_not_yet`, `fail_after_tighten`, `reason_after_tighten` (the same tightening once applied), `fail_freeze_by_pending_expiry`, `fail_malformed_pending_next`, `reason_zero_cap_pending_next`, `pass_shape_only_value_admitted_but_rule_fails_closed` |
 | Traces | `messages_distinct` (one trace per violation), `message_over_cap` (the text the e2e asserts) |
 
@@ -71,16 +80,16 @@ the validator itself.
 | A8 | Native-asset smuggling | `reason_native_asset_leaves` |
 | A9 | Expired or unbounded validity | `reason_unbounded_validity`, `reason_upper_after_expiry`, `reason_exclusive_upper_two_after_expiry` |
 | A10 | Malformed or oversized Settings | `reason_malformed_datum`, `reason_allowlist_over_8`, `reason_malformed_pending_next` |
-| A11 | A guardian key loosens the mandate (raises the cap, adds a recipient, extends the expiry, undoes its own freeze, proposes a malformed policy, closes Settings, launders through a decoy Settings) | `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_cannot_undo_pending_freeze`, `reason_guardian_malformed_proposal`, `reason_guardian_cannot_close`, `reason_decoy_settings_cannot_launder` |
+| A11 | A guardian key loosens the mandate (raises the cap, adds a recipient, extends the expiry, undoes its own freeze, proposes a malformed policy, replaces a malformed pending proposal, launders through a decoy Settings; closing Settings is refused by I9 because close needs `apply_auth`, the owner key, and the guard refuses it too) | `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_cannot_undo_pending_freeze`, `reason_guardian_malformed_proposal`, `reason_guardian_cannot_replace_malformed_pending`, `reason_decoy_settings_cannot_launder`, `fail_guardian_cannot_close_settings` (I9), `reason_guardian_cannot_close` |
 
 ## Mutation test
 
 `on-chain/scripts/mutate.py` rewrites one snippet of a validator per mutant,
 runs `aiken check`, and restores the file. A mutant is killed when at least one
-test fails. Run on 2026-12-12: **44 killed, 0 survived, 0 invalid of 44** (mutants 35-44
+test fails. Run on 2026-12-12: **45 killed, 0 survived, 0 invalid of 45** (mutants 35-45
 weaken `tighten_guard`).
 
-| # | Inv | Mutant | Failing tests (of 150) |
+| # | Inv | Mutant | Failing tests (of 158) |
 |---|---|---|---|
 | 1 | I3 | cap off by one (allows cap + 1) | 3 |
 | 2 | I3 | cap check removed | 11 |
@@ -103,7 +112,7 @@ weaken `tighten_guard`).
 | 19 | I1 | Settings address check removed | 3 |
 | 20 | I1 | Settings read from spent inputs too | 1 |
 | 21 | I1 | missing Settings approved | 6 |
-| 22 | I2 | zero cap admitted | 4 |
+| 22 | I2 | zero cap admitted | 5 |
 | 23 | I2 | allow-list bound off by one (9 admitted) | 1 |
 | 24 | I2 | empty allow-list admitted | 2 |
 | 25 | I2 | script recipients admitted | 2 |
@@ -116,18 +125,19 @@ weaken `tighten_guard`).
 | 32 | I8 | registration marker unchecked | 1 |
 | 33 | I8 | other purposes accepted | 1 |
 | 34 | all | violations approved instead of failing | 39 |
-| 35 | I10 | guardian may raise the cap | 3 |
+| 35 | I10 | guardian may raise the cap | 4 |
 | 36 | I10 | guardian may add recipients | 1 |
 | 37 | I10 | guardian may extend the expiry | 2 |
 | 38 | I10 | measured against current only (pending freeze can be undone) | 1 |
-| 39 | I10 | any signer accepted on the guardian path | 2 |
-| 40 | I10 | malformed proposal accepted | 2 |
-| 41 | I10 | guardian may close Settings | 1 |
-| 42 | I10 | only the last input decides (decoy Settings launders) | 11 |
-| 43 | I10 | any certificate accepted by publish | 2 |
-| 44 | I10 | refusals approved instead of failing | 2 |
+| 39 | I10 | guardian may replace a malformed pending proposal | 1 |
+| 40 | I10 | any signer accepted on the guardian path | 2 |
+| 41 | I10 | malformed proposal accepted | 2 |
+| 42 | I10 | guardian may close Settings | 1 |
+| 43 | I10 | only the last input decides (decoy Settings launders) | 14 |
+| 44 | I10 | any certificate accepted by publish | 2 |
+| 45 | I10 | refusals approved instead of failing | 2 |
 
-Failing tests are counted out of the 150 checks of `aiken check`.
+Failing tests are counted out of the 158 checks of `aiken check`.
 
 ## End to end on a Yaci devnet
 
@@ -150,7 +160,7 @@ from the library's MeshJS parts. Rejections are asserted at up to three layers:
 |---|---|---|
 | settles a legitimate 12 ADA payment | — | settles; the wallet lost exactly 12 ADA (the agent paid the fee from its own key inputs) |
 | A5 payment to a non-allow-listed address | A5 | trace `wallet funds reach a non-allow-listed address` |
-| A6 change-output bypass (5 ADA paid, 30 ADA skimmed into the agent's change) | A6 | trace; only the rule fails (the stock wallet validator accepts the skim); node names `RewardingScript (ScriptCredential <rule>)`; Ogmios: the rule's trace |
+| A6 change-output bypass (5 ADA paid, 15 ADA skimmed into the agent's change; 20 ADA net, under the cap) | A6 | trace; only the rule fails (the stock wallet validator accepts the skim); node names `RewardingScript (ScriptCredential <rule>)`; Ogmios: the rule's trace |
 | A4 40 ADA over the 25 ADA cap | A4 | trace `payment exceeds the per-payment cap`; node names the rule; Ogmios: the trace |
 | A2 no Mandate Settings reference input | A2 | trace `no Mandate Settings reference input` |
 | A2 a look-alike Settings the agent launched itself (1000 ADA cap, attacker allow-listed) | A2 | trace `no Mandate Settings reference input` |
@@ -161,7 +171,7 @@ from the library's MeshJS parts. Rejections are asserted at up to three layers:
 | I11 an owner-proposed looser cap (50 ADA) is pending | A3b | 40 ADA still refused by the cap |
 | I11 a guardian tightening to 10 ADA is pending | A3b | 12 ADA refused before any apply |
 | A3 the owner applies before `next_apply` (the SDK's own client-side check bypassed) | A3 | the Settings validator refuses, locally and at the node |
-| A3 after the delay, the guardian applies / the agent applies / the agent closes | A3 | the Settings validator refuses each |
+| A3 after the delay, the guardian applies / the agent applies / the agent closes / the guardian closes | A3 | the Settings validator refuses each |
 | the owner applies the tightening | I9 | `current` = 10 ADA; 12 ADA refused, 8 ADA settles |
 | I11 freeze: the guardian proposes `expires_at = now` | A3b | 5 ADA refused, trace `mandate expired` |
 | I10 the guardian re-proposes the old expiry over its freeze | A11 | guard trace `the guardian may only tighten the mandate` |
@@ -173,7 +183,7 @@ the same run (the guardian's propose, the owner's apply after the delay).
 
 ## Cost and size
 
-- `tighten_guard`: 3,025 bytes (verbose traces, unparameterised).
+- `tighten_guard`: 3,124 bytes (verbose traces, unparameterised).
 - `settings_bound_limit`: 6,598 bytes with verbose traces (kept on purpose: the reason
   survives to the off-chain layer), 5,367 bytes with silent traces
   (`aiken build`, unparameterised `compiledCode`).

@@ -127,6 +127,10 @@ Devnet run (from `off-chain/src/mandate.integration.test.ts`):
 The guardian key is the Mandate Settings `propose_auth`, the owner key its `apply_auth`;
 the guardian signs the proposal, the owner signs the apply.
 
+> Superseded after Day 0: Mandate Settings' `propose_auth` is now
+> `Script(tighten_guard)` (I10 in [`spec/mandate.md`](../spec/mandate.md)), so the owner can
+> propose too and a guardian proposal must tighten. `apply_auth` is still the owner key.
+
 ## 4. Rejection is assertable
 
 The rule's checks live in `on-chain/lib/mandate_rule.ak`. `first_violation` returns the
