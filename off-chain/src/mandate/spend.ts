@@ -149,6 +149,17 @@ export async function nodeEvaluation(
         throw err;
       }
     }
+    // Yaci's Ogmios bridge answers a PASSING evaluation in the legacy
+    // jsonwsp shape (`result.EvaluationResult`), which Mesh throws as
+    // JSON-encoded text (sometimes encoded twice).
+    if (typeof body === "string") {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        throw err;
+      }
+    }
+    if ((body as { result?: { EvaluationResult?: unknown } })?.result?.EvaluationResult) return [];
     const message = (body as { data?: { message?: string } })?.data?.message;
     if (typeof message !== "string") throw err;
     let parsed: { result?: { EvaluationFailure?: { data?: OgmiosFailure[] } } };

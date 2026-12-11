@@ -13,7 +13,8 @@
 # devnet actually came up and the seam ran — never a vacuous skip.
 #
 # Invoked via `sh scripts/devnet-test.sh` (no exec bit; see the interface
-# contract). Yaci DevKit supports Linux x64 and macOS arm64 (not Windows).
+# contract), or `sh scripts/devnet-test.sh <command...>` to run one command
+# against a fresh devnet instead of the tests (used by `just demo`). Yaci DevKit supports Linux x64 and macOS arm64 (not Windows).
 set -eu
 
 API_URL="http://localhost:8080/api/v1/"
@@ -181,7 +182,14 @@ const probe = async () => {
 probe();
 " || { echo "✗ Devnet did not become ready."; exit 1; }
 
-# Devnet is up. Point the test at it explicitly (overrides ../.env) and run the
+# Devnet is up. With arguments (`just demo`), run that command against it
+# instead of the test suites, then tear the devnet down as usual.
+if [ "$#" -gt 0 ]; then
+  INDEXER_URL="$API_URL" YACI_ADMIN_URL="http://localhost:10000" "$@"
+  exit 0
+fi
+
+# Point the test at it explicitly (overrides ../.env) and run the
 # standalone smoke test.
 INDEXER_URL="$API_URL" node integration.test.mjs
 

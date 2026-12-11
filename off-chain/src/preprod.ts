@@ -2,7 +2,7 @@
 // chain provider: Koios (keyless) by default, Blockfrost when a project id is
 // configured in ~/.config/blockfrost/preprod.env.
 
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse } from "dotenv";
@@ -10,8 +10,8 @@ import { BlockfrostProvider, KoiosProvider, MeshWallet } from "@meshsdk/core";
 
 export const KOIOS_PREPROD_URL = "https://preprod.koios.rest/api/v1";
 
-export type Role = "deployer" | "owner" | "guardian" | "agent";
-export const ROLES: Role[] = ["deployer", "owner", "guardian", "agent"];
+export type Role = "deployer" | "owner" | "guardian" | "agent" | "merchant" | "attacker";
+export const ROLES: Role[] = ["deployer", "owner", "guardian", "agent", "merchant", "attacker"];
 
 const configDir = () => process.env.MANDATE_CONFIG_DIR ?? join(homedir(), ".config");
 
@@ -37,6 +37,31 @@ export function createPreprodProvider(): { provider: PreprodProvider; kind: "koi
   const projectId = blockfrost?.BLOCKFROST_PROJECT_ID?.trim();
   if (projectId) return { provider: new BlockfrostProvider(projectId), kind: "blockfrost" };
   return { provider: new KoiosProvider(KOIOS_PREPROD_URL), kind: "koios" };
+}
+
+/**
+ * Create a role's testnet key file if it does not exist (mode 600, in a 700
+ * directory). Only the merchant (the demo's allow-listed payee) and the
+ * attacker (an address the drain memo names) are created here; neither is
+ * ever funded. Returns the role's address; the mnemonic is never printed.
+ */
+export async function ensureRoleKey(role: "merchant" | "attacker"): Promise<string> {
+  const existing = roleAddress(role);
+  if (existing) return existing;
+  const brewed = MeshWallet.brew();
+  const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+  const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+  await wallet.init();
+  const address = await wallet.getChangeAddress();
+  const dir = join(configDir(), "cardano");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = roleKeyPath(role);
+  writeFileSync(path, `# Cardano PREPROD testnet key (${role}); never mainnet.\nADDRESS=${address}\nMNEMONIC="${words.join(" ")}"\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  chmodSync(path, 0o600);
+  return address;
 }
 
 /** A role's wallet on preprod, from its key file. */

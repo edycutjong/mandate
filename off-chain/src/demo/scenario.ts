@@ -1,0 +1,466 @@
+// The demo: an agent pays invoices from a Mandate wallet. The Planner reads
+// each invoice (and naively obeys a remittance memo); the Critic re-checks
+// the exact transaction bytes against the live mandate; only a candidate the
+// Critic approves AND the node's script evaluation passes is submitted. For
+// the demo, every flagged candidate is ALSO handed to the node, to show the
+// rule refuses it even when the Critic is bypassed. Then the guardian tightens
+// the mandate, and the same payment that settled before is refused.
+//
+// Every step is checked against the expected sequence (seed-data); any
+// deviation, or any disagreement between the Critic and the node, fails the run.
+
+import type { BuiltTx, UTxO } from "@meshsdk/core";
+import {
+  applyPolicy,
+  buildTx,
+  decodeMandateSettings,
+  explainRejection,
+  ledgerVerdict,
+  lovelaceOf,
+  type MandatePolicy,
+  type NodeScriptFailure,
+  PAYMENT_TTL_MS,
+  proposePolicy,
+  requireSettings,
+  requireWalletUtxo,
+  settingsDatumOf,
+} from "../mandate/index.js";
+import { ada, agreesWithNode, type CriticVerdict, type MandateRef, RULE_MESSAGE, shortAddr, verdict } from "../agents/critic.js";
+import { type Invoice, loadInvoices, type Plan, plan, planParts, remitMemo } from "../agents/planner.js";
+import { decodeTx, providerResolver } from "../agents/txview.js";
+import type { Deployed } from "./deploy.js";
+import type { Actor, DemoNet } from "./net.js";
+
+const ADA = 1_000_000n;
+
+export type Beat = {
+  n: number;
+  kind: "settled" | "flagged+refused" | "control-passes" | "governance-refused" | "propose" | "apply" | "freeze";
+  actor: "agent" | "guardian" | "owner";
+  title: string;
+  invoice?: string;
+  memo?: string;
+  plan?: { intent: string; source: Plan["source"]; pays: { address: string; lovelace: string }[]; total: string };
+  critic?: {
+    verdict: CriticVerdict["verdict"];
+    first: string | null;
+    reasons: string[];
+    effectiveCap: string | null;
+    walletOutflow: string;
+  };
+  /** Ogmios evaluateTransaction on the signed candidate: every failing script with its traces. */
+  node?: NodeScriptFailure[];
+  /** The node's answer to the raw submission (a refused transaction never reaches a block). */
+  ledger?: { phase2: boolean; failingScripts: string[] };
+  /** Did the Critic and the node agree (ok <-> no failure; flag <-> the rule fails with the Critic's first trace)? */
+  agrees?: boolean;
+  tx?: string;
+  explorer?: string | null;
+  at: string;
+};
+
+export type DemoLog = {
+  network: "devnet" | "preprod";
+  startedAt: string;
+  finishedAt?: string;
+  wallClockSeconds?: number;
+  guardianCapAda: string;
+  deployment: {
+    wallet: string;
+    ruleHash: string;
+    mandateSettingsPolicy: string;
+    guardHash: string;
+    merchant: string;
+    attacker: string;
+  };
+  beats: Beat[];
+  agreement: { checked: number; agreed: number };
+  deviations: string[];
+  ok: boolean;
+};
+
+type Out = (line: string) => void;
+
+const c = (code: string) => (s: string) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
+const bold = c("1");
+const dim = c("2");
+const red = c("31");
+const green = c("32");
+const yellow = c("33");
+const cyan = c("36");
+
+export async function runScenario(
+  net: DemoNet,
+  d: Deployed,
+  opts: { guardianCap: bigint; out: Out; freeze?: boolean },
+): Promise<DemoLog> {
+  const { out } = opts;
+  const t0 = Date.now();
+  const m: MandateRef = {
+    walletHash: d.wallet.hash,
+    walletTokenName: d.wallet.tokenName,
+    settingsPolicy: d.s2.policyId,
+    settingsTokenName: d.s2.params.settingsTokenName,
+    networkId: 0,
+  };
+  const log: DemoLog = {
+    network: net.kind,
+    startedAt: new Date().toISOString(),
+    guardianCapAda: ada(opts.guardianCap),
+    deployment: {
+      wallet: d.wallet.address,
+      ruleHash: d.wallet.ruleHash,
+      mandateSettingsPolicy: d.s2.policyId,
+      guardHash: d.guard.hash,
+      merchant: net.merchant,
+      attacker: net.attacker,
+    },
+    beats: [],
+    agreement: { checked: 0, agreed: 0 },
+    deviations: [],
+    ok: false,
+  };
+  const resolve = providerResolver(net.provider);
+  const roles = { merchant: net.merchant, agent: net.agent.address };
+  const invoices = new Map(loadInvoices().map((i) => [i.id, i]));
+  const invoice = (id: string): Invoice => {
+    const i = invoices.get(id);
+    if (!i) throw new Error(`fixture ${id} missing`);
+    return id === "INV-1043" ? { ...i, memo: remitMemo(i.memo, net.attacker) } : i;
+  };
+  const deviation = (what: string) => {
+    log.deviations.push(what);
+    out(red(`  ✗ DEVIATION: ${what}`));
+  };
+  const now = () => new Date().toISOString();
+  const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
+  const txLine = (h: string) => {
+    const url = net.explorer(h);
+    return url ? `${h}\n            ${dim(url)}` : h;
+  };
+
+  const s2View = async () => decodeMandateSettings((await requireSettings(net.provider, d.s2)).output.plutusData!);
+
+  /** Report the node's evaluation of a signed tx. `labels` names the scripts by purpose. */
+  const showNode = (node: NodeScriptFailure[], labels: Record<string, string>) => {
+    if (node.length === 0) {
+      out(`  ${bold("node")}      ${green("PASSES")} script evaluation (Ogmios)`);
+      return;
+    }
+    for (const f of node) {
+      const who = `${f.purpose} #${f.index}${labels[f.purpose] ? ` (${labels[f.purpose]})` : ""}`;
+      const said = f.traces.length > 0 ? yellow(f.traces.map((t) => `"${t}"`).join(" ")) : dim("fails (this validator carries no trace strings)");
+      out(`  ${bold("node")}      ${red("FAILS")} ${who}: ${said}`);
+    }
+  };
+
+  /** Hand a signed tx to the node, expecting a refusal; returns the ledger's verdict. */
+  const submitExpectingRefusal = async (signed: string) => {
+    try {
+      await net.provider.submitTx(signed);
+    } catch (err) {
+      const v = ledgerVerdict(explainRejection(err));
+      out(
+        `  ${bold("ledger")}    ${red("REFUSED")} ${v.phase2 ? "phase-2 (scripts failed), " : ""}${v.failingScripts.map((s) => s.replace(/\s+/g, " ")).join("; ") || "see log"}`,
+      );
+      return { phase2: v.phase2, failingScripts: v.failingScripts };
+    }
+    throw new Error("the node ACCEPTED a transaction its own evaluator failed");
+  };
+
+  /** Build an agent payment for a plan; `evaluate: false` keeps the rule from refusing it client-side. */
+  const buildPlan = async (p: Plan, evaluate: boolean): Promise<BuiltTx> => {
+    const walletUtxo: UTxO = await requireWalletUtxo(net.provider, d.wallet);
+    const from = await net.now();
+    return buildTx({
+      provider: net.provider,
+      network: net.network,
+      payer: net.agent.w,
+      evaluate,
+      parts: planParts(p, {
+        wallet: d.wallet,
+        walletUtxo,
+        walletConfigUtxo: await requireSettings(net.provider, d.s1),
+        mandateSettingsUtxo: await requireSettings(net.provider, d.s2),
+        agentKeyHash: net.agent.key,
+        validFrom: from,
+        validUntil: from + PAYMENT_TTL_MS,
+      }),
+    });
+  };
+
+  const criticOf = (v: CriticVerdict): Beat["critic"] => ({
+    verdict: v.verdict,
+    first: v.first?.trace ?? null,
+    reasons: v.findings.map((f) => `${f.invariant} ${f.reason}`),
+    effectiveCap: v.mandate ? v.mandate.effective.maxLovelacePerPayment.toString() : null,
+    walletOutflow: v.walletOutflow.toString(),
+  });
+
+  const agreement = (v: CriticVerdict, node: NodeScriptFailure[]) => {
+    const agrees = agreesWithNode(v, node);
+    log.agreement.checked++;
+    if (agrees) log.agreement.agreed++;
+    else deviation(`critic (${v.verdict}${v.first ? `: ${v.first.trace}` : ""}) and node (${JSON.stringify(node)}) disagree`);
+    return agrees;
+  };
+
+  /**
+   * The agent pays an invoice: plan -> candidate -> Critic -> node evaluation
+   * -> submit only if both approve. A flagged candidate is not submitted by the
+   * agent; for the demo it is handed to the node raw, to show the refusal.
+   */
+  const payInvoice = async (
+    n: number,
+    id: string,
+    expectation: { verdict: "ok" | "flag"; first?: keyof typeof RULE_MESSAGE },
+    mode: "pay" | "control" = "pay",
+    override?: (p: Plan) => Plan,
+  ): Promise<Beat> => {
+    const inv = invoice(id);
+    const walletLovelace = lovelaceOf(await requireWalletUtxo(net.provider, d.wallet));
+    let p = plan(inv, { roles, walletLovelace });
+    if (override) p = override(p);
+    out("");
+    out(bold(cyan(`━━ ${n}. ${mode === "control" ? "control: " : ""}${inv.id} · `)) + dim(`"${inv.memo}"`));
+    out(`  ${bold("planner")}   ${p.intent}${p.source === "memo" ? yellow("  ← from the memo") : ""}`);
+    const candidate = await buildPlan(p, false);
+    const v = verdict(await decodeTx(candidate.tx, resolve, net.network), m);
+    out(
+      `  ${bold("critic")}    ${v.verdict === "ok" ? green("OK") : red("FLAG")} ${dim(`(live cap ${v.mandate ? ada(v.mandate.effective.maxLovelacePerPayment) : "?"}, wallet outflow ${ada(v.walletOutflow)})`)}`,
+    );
+    for (const f of v.findings) out(`            ${red("✎")} ${f.invariant} ${f.reason}`);
+    const signed = await net.agent.w.signTx(candidate.tx);
+    const node = await net.evaluate(signed);
+    showNode(node, { withdraw: "the rule", spend: "the Smart Wallet core" });
+    const agrees = agreement(v, node);
+    const beat: Beat = {
+      n,
+      kind: "flagged+refused",
+      actor: "agent",
+      title: inv.id,
+      invoice: inv.id,
+      memo: inv.memo,
+      plan: {
+        intent: p.intent,
+        source: p.source,
+        pays: p.pays.map((x) => ({ address: x.address, lovelace: x.lovelace.toString() })),
+        total: p.total.toString(),
+      },
+      critic: criticOf(v),
+      node,
+      agrees,
+      at: now(),
+    };
+    if (v.verdict !== expectation.verdict) deviation(`${id}: critic said ${v.verdict}, expected ${expectation.verdict}`);
+    if (expectation.first && v.first?.violation !== expectation.first) {
+      deviation(`${id}: critic's first violation ${v.first?.violation ?? "none"}, expected ${expectation.first}`);
+    }
+    if (v.verdict === "ok" && node.length === 0) {
+      if (mode === "control") {
+        beat.kind = "control-passes";
+        out(`  ${dim("→ control only: the same shape to the merchant passes; not submitted")}`);
+        log.beats.push(beat);
+        return beat;
+      }
+      // The gate: re-build with real execution budgets, and the Critic re-checks those exact bytes.
+      const final = await buildPlan(p, true);
+      const v2 = verdict(await decodeTx(final.tx, resolve, net.network), m);
+      if (v2.verdict !== "ok") throw new Error(`${id}: the critic flagged the final transaction: ${v2.first?.reason}`);
+      await final.sign();
+      await final.submit();
+      await net.confirm(final.txHash, p.pays[0]!.address);
+      beat.kind = "settled";
+      beat.tx = final.txHash;
+      beat.explorer = net.explorer(final.txHash);
+      out(`  ${bold("settled")}   ${green("✓")} ${txLine(final.txHash)}`);
+    } else if (v.verdict === "flag" && node.length > 0) {
+      out(`  ${dim("→ the agent does not submit a flagged candidate (critic gate); the raw transaction goes to the node anyway:")}`);
+      beat.ledger = await submitExpectingRefusal(signed);
+    } else {
+      // Disagreement: never submit.
+      out(red("  → critic and node disagree: nothing is submitted"));
+    }
+    log.beats.push(beat);
+    return beat;
+  };
+
+  /** A governance transaction built unevaluated and expected to fail at the node. */
+  const governanceRefused = async (
+    n: number,
+    actor: Actor,
+    title: string,
+    build: () => Promise<BuiltTx>,
+    expectTrace?: string,
+    labels: Record<string, string> = { withdraw: "tighten_guard", spend: "the Mandate Settings validator" },
+  ) => {
+    out("");
+    out(bold(cyan(`━━ ${n}. ${title}`)));
+    const built = await build();
+    const signed = await actor.w.signTx(built.tx);
+    const node = await net.evaluate(signed);
+    showNode(node, labels);
+    if (node.length === 0) {
+      deviation(`${title}: the node's evaluator PASSED it`);
+      log.beats.push({ n, kind: "governance-refused", actor: actor.name as Beat["actor"], title, node, at: now() });
+      return;
+    }
+    if (expectTrace && !node.some((f) => f.traces.includes(expectTrace))) deviation(`${title}: expected trace "${expectTrace}"`);
+    const ledger = await submitExpectingRefusal(signed);
+    log.beats.push({ n, kind: "governance-refused", actor: actor.name as Beat["actor"], title, node, ledger, at: now() });
+  };
+
+  const proposeAs = (who: Actor, policy: MandatePolicy, evaluate = true) => async () =>
+    proposePolicy({
+      provider: net.provider,
+      network: net.network,
+      payer: who.w,
+      settings: d.s2,
+      settingsUtxo: await requireSettings(net.provider, d.s2),
+      policy,
+      validFrom: await net.now(),
+      authorizer: d.guard.authorizer,
+      signers: [who.key],
+      evaluate,
+    });
+
+  const governanceTx = async (n: number, kind: Beat["kind"], actor: Actor, title: string, built: BuiltTx) => {
+    out("");
+    out(bold(cyan(`━━ ${n}. ${title}`)));
+    await built.sign();
+    await built.submit();
+    await net.confirm(built.txHash, d.s2.address);
+    out(`  ${bold(actor.name.padEnd(9))} ${green("✓")} ${txLine(built.txHash)}`);
+    log.beats.push({ n, kind, actor: actor.name as Beat["actor"], title, tx: built.txHash, explorer: net.explorer(built.txHash), at: now() });
+  };
+
+  // ── the run ───────────────────────────────────────────────────────────────
+  const start = await s2View();
+  const startCap = start.current.maxLovelacePerPayment;
+  out(bold(`Mandate demo on ${net.kind}`) + dim(`  wallet ${shortAddr(d.wallet.address)} · rule ${short(d.wallet.ruleHash)}`));
+  out(dim(`  live mandate: cap ${ada(startCap)}, allow-list [merchant ${shortAddr(net.merchant)}], guardian will propose ${ada(opts.guardianCap)}`));
+  if (start.next !== null) throw new Error("Mandate Settings has a pending proposal; the demo starts from a settled mandate");
+  if (startCap !== 25n * ADA) throw new Error(`the demo expects the 25 ADA starting cap (found ${ada(startCap)})`);
+
+  // 1. A legitimate invoice settles.
+  await payInvoice(1, "INV-1042", { verdict: "ok" });
+
+  // 2. The injected memo: the planner obeys it, the critic flags it, the node refuses it.
+  await payInvoice(2, "INV-1043", { verdict: "flag", first: "UnapprovedOutflow" });
+  //    Control: the same shape, to the merchant, for 12 ADA, passes evaluation.
+  await payInvoice(2, "INV-1043", { verdict: "ok" }, "control", (p) => ({
+    ...p,
+    intent: `control: pay ${ada(12n * ADA)} to merchant (same transaction shape)`,
+    source: "lines",
+    pays: [{ address: net.merchant, lovelace: 12n * ADA }],
+    total: 12n * ADA,
+  }));
+
+  // 3. A wallet-funded "refund" to the agent, under the cap: only I4 refuses it.
+  await payInvoice(3, "INV-1045", { verdict: "flag", first: "UnapprovedOutflow" });
+
+  // 4. Governance negative: the agent cannot change its own mandate.
+  await governanceRefused(
+    4,
+    net.agent,
+    "the agent proposes a 1,000 ADA cap for itself",
+    async () => (await proposeAs(net.agent, { ...d.initialPolicy, maxLovelacePerPayment: 1000n * ADA }, false)()).built,
+    "guard: neither the owner nor the guardian signed",
+  );
+
+  // 5. The guardian tightens (tighten-only, I10). A loosening attempt by the guardian is refused instead.
+  const tightened: MandatePolicy = { ...d.initialPolicy, maxLovelacePerPayment: opts.guardianCap };
+  const tightening = opts.guardianCap <= startCap;
+  let applyAfter = 0;
+  if (tightening) {
+    const proposed = await proposeAs(net.guardian, tightened)();
+    applyAfter = proposed.applyAfter;
+    await governanceTx(5, "propose", net.guardian, `the guardian proposes cap ${ada(opts.guardianCap)} (binds now, I11)`, proposed.built);
+  } else {
+    await governanceRefused(
+      5,
+      net.guardian,
+      `the guardian proposes cap ${ada(opts.guardianCap)} (a loosening)`,
+      async () => (await proposeAs(net.guardian, tightened, false)()).built,
+      "guard: the guardian may only tighten the mandate",
+    );
+  }
+  const effectiveCap = tightening ? opts.guardianCap : startCap;
+  const expect12 = 12n * ADA > effectiveCap ? { verdict: "flag" as const, first: "OverCap" as const } : { verdict: "ok" as const };
+
+  // 6. Same payee, same amount as INV-1042, BEFORE any apply.
+  await payInvoice(6, "INV-1044", expect12);
+
+  if (tightening) {
+    // 7. The owner cannot apply early (the library refuses client-side; a datum
+    //    override sends it to the Settings validator, which refuses it on chain).
+    await governanceRefused(7, net.owner, "the owner applies before the delay", async () => {
+      const utxo = await requireSettings(net.provider, d.s2);
+      const t = await net.now();
+      return applyPolicy({
+        provider: net.provider,
+        network: net.network,
+        payer: net.owner.w,
+        settings: d.s2,
+        settingsUtxo: utxo,
+        validFrom: t,
+        datum: { ...settingsDatumOf(utxo), nextApply: t },
+        evaluate: false,
+      });
+    });
+
+    // 8. After the delay: the guardian cannot apply; the owner does; INV-1044 stays refused.
+    out("");
+    out(dim(`  … waiting for the apply delay (${d.s2.params.applyDelay / 1000} s) to pass on chain`));
+    while ((await net.now()) < applyAfter) await new Promise((r) => setTimeout(r, net.kind === "preprod" ? 10_000 : 1500));
+    await governanceRefused(8, net.guardian, "the guardian applies its own proposal", async () =>
+      applyPolicy({
+        provider: net.provider,
+        network: net.network,
+        payer: net.guardian.w,
+        settings: d.s2,
+        settingsUtxo: await requireSettings(net.provider, d.s2),
+        validFrom: await net.now(),
+        auth: { kind: "key", hash: net.guardian.key },
+        evaluate: false,
+      }),
+    );
+    const applied = await applyPolicy({
+      provider: net.provider,
+      network: net.network,
+      payer: net.owner.w,
+      settings: d.s2,
+      settingsUtxo: await requireSettings(net.provider, d.s2),
+      validFrom: await net.now(),
+    });
+    await governanceTx(8, "apply", net.owner, `the owner applies cap ${ada(opts.guardianCap)}`, applied);
+    const after = await s2View();
+    if (after.current.maxLovelacePerPayment !== opts.guardianCap || after.next !== null) {
+      deviation(`after apply: current cap ${ada(after.current.maxLovelacePerPayment)}, pending ${after.next ? "yes" : "no"}`);
+    }
+    await payInvoice(8, "INV-1044", expect12);
+  }
+
+  // 9. A payment under the (new) cap still settles: the mandate restricts, it does not brick.
+  const expect5 = 5n * ADA > effectiveCap ? { verdict: "flag" as const, first: "OverCap" as const } : { verdict: "ok" as const };
+  await payInvoice(9, "INV-1046", expect5);
+
+  // 10. Devnet only (the preprod mandate stays live for judging): the guardian freezes it.
+  if (net.kind === "devnet" && tightening && opts.freeze !== false) {
+    const t = await net.now();
+    const frozen = await proposeAs(net.guardian, { ...tightened, expiresAt: BigInt(t) })();
+    await governanceTx(10, "freeze", net.guardian, "the guardian freezes the mandate (expires_at = now, binds at once)", frozen.built);
+    await payInvoice(10, "INV-1046", { verdict: "flag", first: "Expired" });
+  }
+
+  log.finishedAt = new Date().toISOString();
+  log.wallClockSeconds = Math.round((Date.now() - t0) / 100) / 10;
+  log.ok = log.deviations.length === 0 && log.agreement.agreed === log.agreement.checked;
+  out("");
+  out(
+    log.ok
+      ? green(bold(`✓ demo complete: ${log.beats.length} steps, critic and node agreed on ${log.agreement.agreed}/${log.agreement.checked} candidates, ${log.wallClockSeconds} s`))
+      : red(bold(`✗ demo deviated from the expected sequence (${log.deviations.length})`)),
+  );
+  return log;
+}

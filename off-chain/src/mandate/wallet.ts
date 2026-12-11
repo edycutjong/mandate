@@ -95,16 +95,8 @@ export async function mintMandateWallet(o: {
     walletTokenName: tokenName,
     admin: { kind: "key", hash: o.ownerKeyHash },
   };
-  const script = smartWalletScript(params);
-  const hash = resolveScriptHash(script.code, script.version);
-  const rule = mandateRuleScript({
-    walletHash: hash,
-    walletTokenName: tokenName,
-    settingsPolicy: o.mandateSettings.policyId,
-    settingsTokenName: SETTINGS_TOKEN_NAME,
-  });
-  const ruleHash = resolveScriptHash(rule.code, rule.version);
-  const datum: WalletDatum = { spenders: [{ scriptHash: ruleHash, data: 0 }], depositors: [] };
+  const wallet = walletFromParams(params, o.mandateSettings.policyId, o.networkId);
+  const { script, rule, datum } = wallet;
   const parts = walletMintParts({
     script,
     walletTokenName: tokenName,
@@ -114,18 +106,33 @@ export async function mintMandateWallet(o: {
     registerScripts: [rule],
     networkId: o.networkId,
   });
+  return { built: await builder.build(parts, { payer: o.owner }), wallet };
+}
+
+/**
+ * A Mandate wallet from its parameters (e.g. reloaded from a deployment
+ * record): the Smart Wallet script, our rule bound to it and to the Mandate
+ * Settings policy, and the wallet datum naming the rule as the only spender.
+ */
+export function walletFromParams(params: WalletParams, mandateSettingsPolicy: string, networkId: 0 | 1): MandateWallet {
+  const script = smartWalletScript(params);
+  const hash = resolveScriptHash(script.code, script.version);
+  const rule = mandateRuleScript({
+    walletHash: hash,
+    walletTokenName: params.walletTokenName,
+    settingsPolicy: mandateSettingsPolicy,
+    settingsTokenName: SETTINGS_TOKEN_NAME,
+  });
+  const ruleHash = resolveScriptHash(rule.code, rule.version);
   return {
-    built: await builder.build(parts, { payer: o.owner }),
-    wallet: {
-      params,
-      script,
-      hash,
-      address: smartWalletScriptAddress(script, o.networkId),
-      tokenName,
-      rule,
-      ruleHash,
-      datum,
-    },
+    params,
+    script,
+    hash,
+    address: smartWalletScriptAddress(script, networkId),
+    tokenName: params.walletTokenName,
+    rule,
+    ruleHash,
+    datum: { spenders: [{ scriptHash: ruleHash, data: 0 }], depositors: [] },
   };
 }
 

@@ -344,11 +344,20 @@ export function verdict(view: TxView, m: MandateRef): CriticVerdict {
   const unapprovedOutflow = unapprovedOutputs.reduce((s, o) => s + lovelace(o.amount), view.fee);
   if (unapprovedOutflow > agentFunds) {
     const leak = unapprovedOutflow - agentFunds;
-    // Name the payees the wallet's funds reach (not the agent's own change).
-    const named = unapprovedOutputs
-      .map((o) => o.address)
-      .filter((a, i, all) => all.indexOf(a) === i)
-      .map(shortAddr);
+    // Name the payees the leak reaches: third-party outputs first (largest
+    // first), then the spender's own change, until they cover the leak.
+    const named: string[] = [];
+    let covered = 0n;
+    const spenders = new Set(view.inputs.map((i) => i.address));
+    const rank = (o: ViewOutput) => (spenders.has(o.address) ? 1 : 0); // third parties first, then change
+    const ordered = [...unapprovedOutputs].sort((a, b) =>
+      rank(a) !== rank(b) ? rank(a) - rank(b) : lovelace(b.amount) > lovelace(a.amount) ? 1 : -1,
+    );
+    for (const o of ordered) {
+      if (covered >= leak) break;
+      covered += lovelace(o.amount);
+      if (!named.includes(shortAddr(o.address))) named.push(shortAddr(o.address));
+    }
     findings.push(
       finding(
         "UnapprovedOutflow",
@@ -376,6 +385,15 @@ export function verdict(view: TxView, m: MandateRef): CriticVerdict {
     ...base,
     unapprovedOutflow,
   };
+}
+
+/**
+ * Does the Critic agree with the node's script evaluation? `ok` agrees with
+ * "no script fails"; `flag` agrees when some failing script's traces include
+ * the Critic's first violation, i.e. the rule failed for the stated reason.
+ */
+export function agreesWithNode(v: CriticVerdict, node: { traces: string[] }[]): boolean {
+  return v.verdict === "ok" ? node.length === 0 : node.some((f) => f.traces.includes(v.first!.trace));
 }
 
 /** One line: `OK` or `FLAG: reason; reason`. */

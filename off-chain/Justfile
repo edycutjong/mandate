@@ -33,3 +33,16 @@ clean:
 # ~/.config/cardano/preprod-<role>.env (addresses only; keys never printed).
 preprod-check: _install
     npx tsx src/preprod-check.ts
+
+# The agent demo (see off-chain/src/demo/main.ts): `just demo`, `just demo --cap 15`,
+# `just demo --preprod`. Devnet by default; starts a throwaway devnet if none runs.
+demo *ARGS: _install
+    @sh scripts/demo.sh {{ARGS}}
+
+# Deploy Mandate to preprod once (owner-run; funded deployer key in ~/.config/cardano/).
+deploy-preprod: _install
+    @npm run --silent bundle-blueprint >/dev/null && npx tsx src/demo/main.ts --preprod --deploy-only
+
+# The agent evals: the Critic's 21 offline cases (no devnet needed).
+eval-agents: _install
+    @npx vitest run src/agents/eval.test.ts

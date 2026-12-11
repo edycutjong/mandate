@@ -35,3 +35,6 @@ devnet/yaci-cli.history
 
 # Local e2e run record (off-chain/.e2e/last-run.json)
 .e2e/
+
+# Local demo run log (off-chain/.demo/devnet-demo-log.json)
+.demo/
