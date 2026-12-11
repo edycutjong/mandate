@@ -58,3 +58,8 @@ redeem txhash: _install
 
 clean:
     @rm -rf node_modules dist
+
+# Preprod plumbing check: Koios tip and the tADA balance of each role key in
+# ~/.config/cardano/preprod-<role>.env (addresses only; keys never printed).
+preprod-check: _install
+    npx tsx src/preprod-check.ts
