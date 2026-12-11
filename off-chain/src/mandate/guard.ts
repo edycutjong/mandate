@@ -31,6 +31,8 @@ export type TightenGuard = {
 
 /** The guard with its parameters (guardian, owner, Settings token name) applied. */
 export function tightenGuard(p: { guardianKeyHash: string; ownerKeyHash: string }): TightenGuard {
+  // With one key in both roles the guard would approve every guardian proposal.
+  if (p.guardianKeyHash === p.ownerKeyHash) throw new Error("the guardian and the owner must be different keys");
   const script: PlutusScript = {
     code: applyParamsToScript(
       bundledValidator("tighten_guard.withdraw"),

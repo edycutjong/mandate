@@ -316,9 +316,11 @@ const s2View = async () =>
   }, 120_000);
 
   it("A6: refuses a change-output bypass, and the node names the rule", async () => {
-    // 5 ADA to the merchant (within cap), 30 ADA skimmed from the continuation into the agent's change.
-    const parts = async () => changeBypassParts({ ...(await paymentInput(ctx.merchant.address, 5n * ADA)), skim: 30n * ADA });
-    const r = await rejection("A6 change-output bypass (5 ADA paid, 30 ADA skimmed)", async () => build(await parts()));
+    // 5 ADA to the merchant, 15 ADA skimmed from the continuation into the
+    // agent's change: the wallet's net outflow (20 ADA) stays under the 25 ADA
+    // cap, so only recipient conservation (I4) can refuse it.
+    const parts = async () => changeBypassParts({ ...(await paymentInput(ctx.merchant.address, 5n * ADA)), skim: 15n * ADA });
+    const r = await rejection("A6 change-output bypass (5 ADA paid, 15 ADA skimmed, 20 ADA net under the cap)", async () => build(await parts()));
     expect(r.scriptLogs).toContain(R.notAllowListed);
     // Only our rule fails: the stock Smart Wallet validator accepts the skim.
     expect(r.failed.map((f) => f.tag)).toEqual(["REWARD"]);
@@ -552,6 +554,10 @@ const s2View = async () =>
       closeSettings({ ...(await base()), payer: ctx.agent.w, auth: { kind: "key", hash: ctx.agent.key } }),
     );
     expect(c.failed.some((f) => f.tag === "SPEND")).toBe(true);
+    const gc = await rejection("A3 guardian closes Mandate Settings", async () =>
+      closeSettings({ ...(await base()), payer: ctx.guardian.w, auth: { kind: "key", hash: ctx.guardian.key } }),
+    );
+    expect(gc.failed.some((f) => f.tag === "SPEND")).toBe(true);
   }, 300_000);
 
   it("the owner applies the tightening; 12 ADA is refused, 8 ADA settles", async () => {

@@ -21,10 +21,11 @@ import { agentPaymentParts, type PaymentInput, subtractLovelace } from "./spend.
 import type { MandateWallet } from "./wallet.js";
 
 /**
- * A6 change-output bypass: pay an allow-listed merchant within the cap, but
- * leave `skim` lovelace less in the wallet's continuation than the payment
- * accounts for. The builder balances the skimmed lovelace into the agent's own
- * change output, so wallet funds reach a non-allow-listed address.
+ * A6 change-output bypass: pay an allow-listed merchant, but leave `skim`
+ * lovelace less in the wallet's continuation than the payment accounts for.
+ * The builder balances the skimmed lovelace into the agent's own change
+ * output, so wallet funds reach a non-allow-listed address. (With payment +
+ * skim under the cap, only recipient conservation, I4, can refuse it.)
  */
 export function changeBypassParts(o: PaymentInput & { skim: bigint }): PartEntry[] {
   return agentPaymentParts({

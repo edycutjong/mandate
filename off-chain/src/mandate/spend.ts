@@ -112,7 +112,8 @@ export type LedgerVerdict = {
 export function ledgerVerdict(r: Rejection): LedgerVerdict {
   const raw = JSON.stringify(r).replace(/\\+"/g, '"');
   const failingScripts = [
-    ...new Set(raw.match(/(Rewarding|Spending|Minting|Certifying)Script \([^)]*\)/g) ?? []),
+    // One level of nested parentheses inside the credential is allowed.
+    ...new Set(raw.match(/(Rewarding|Spending|Minting|Certifying)Script \((?:[^()]|\([^()]*\))*\)/g) ?? []),
   ];
   return { phase2: /ValidationTagMismatch \(IsValid True\)/.test(raw), failingScripts, raw };
 }

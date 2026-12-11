@@ -63,6 +63,13 @@ describe("Mandate Settings datum", () => {
     }
   });
 
+  it("keeps integers above 2^53 exact through decode and re-encode", () => {
+    const big = { ...policy, maxLovelacePerPayment: 2n ** 60n + 1n, expiresAt: 2n ** 62n + 3n };
+    const original = serializeData(settingsDatumToData({ current: mandateSettingsToData(big), next: null, nextApply: null }));
+    expect(decodeMandateSettings(original).current.maxLovelacePerPayment).toBe(2n ** 60n + 1n);
+    expect(serializeData(settingsDatumToData(settingsDatumOf(settingsUtxo(original))))).toBe(original);
+  });
+
   it("refuses a datum that is not a MandateSettings record", () => {
     const wrong = serializeData(settingsDatumToData({ current: 42n, next: null, nextApply: null }));
     expect(() => decodeMandateSettings(wrong)).toThrow(/not a MandateSettings record/);
@@ -97,13 +104,17 @@ describe("rejection parsing", () => {
   });
 
   it("reads the ledger's phase-2 verdict and the failing script credentials", () => {
+    const h = "ab".repeat(28);
     const node =
-      'ConwayUtxowFailure (... ValidationTagMismatch (IsValid True) ...) [RewardingScript (ScriptCredential ' +
-      "ab".repeat(28) +
-      ")]";
+      `ConwayUtxowFailure (... ValidationTagMismatch (IsValid True) ...) [RewardingScript (ScriptCredential ${h}),` +
+      ` SpendingScript (TxOutRef (TxId ${h}) 0), SpendingScript (TxOutRef {txOutRefId = ${h}, txOutRefIdx = 1})]`;
     const v = ledgerVerdict({ message: node, scriptLogs: [], failed: [], causes: [] });
     expect(v.phase2).toBe(true);
-    expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${"ab".repeat(28)})`]);
+    expect(v.failingScripts).toEqual([
+      `RewardingScript (ScriptCredential ${h})`,
+      `SpendingScript (TxOutRef (TxId ${h}) 0)`,
+      `SpendingScript (TxOutRef {txOutRefId = ${h}, txOutRefIdx = 1})`,
+    ]);
   });
 
   it("reads every failing script and its traces from an Ogmios EvaluateTx failure", async () => {
@@ -142,6 +153,7 @@ describe("rejection parsing", () => {
       { ...base, walletHash: key("04") },
       { ...base, walletTokenName: key("05") },
       { ...base, settingsPolicy: key("06") },
+      { ...base, settingsTokenName: "6f74686572" },
     ];
     for (const v of variants) expect(hash(v)).not.toBe(hash(base));
     expect(hash({ ...base })).toBe(hash(base));
@@ -152,5 +164,6 @@ describe("rejection parsing", () => {
     expect(g.credential).toEqual({ kind: "script", hash: g.hash });
     expect(g.authorizer.scriptCbor).toBe(g.script.code);
     expect(tightenGuard({ guardianKeyHash: key("0b"), ownerKeyHash: key("0a") }).hash).not.toBe(g.hash);
+    expect(() => tightenGuard({ guardianKeyHash: key("0a"), ownerKeyHash: key("0a") })).toThrow(/different keys/);
   });
 });
