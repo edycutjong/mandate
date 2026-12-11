@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation test of the Mandate rule: do the Aiken tests notice a broken invariant?
+"""Mutation test of Mandate's validators: do the Aiken tests notice a broken invariant?
 
 Each mutant rewrites one snippet of the rule's source so that one invariant is
 weakened or removed, runs `aiken check`, and restores the file. A mutant is
@@ -18,6 +18,8 @@ from pathlib import Path
 RULE = "lib/mandate_rule.ak"
 SETTINGS = "lib/mandate_settings.ak"
 VALIDATOR = "validators/settings_bound_limit.ak"
+GUARD = "lib/tighten_guard_check.ak"
+GUARD_VALIDATOR = "validators/tighten_guard.ak"
 
 # (invariant, description, file, original snippet, replacement, occurrence)
 MUTANTS = [
@@ -94,6 +96,28 @@ MUTANTS = [
      "  else(_) {\n    fail\n  }", "  else(_) {\n    True\n  }", 1),
     ("all", "violations approved instead of failing", RULE,
      "Some(violation) -> fail message(violation)", "Some(_) -> True", 1),
+    # I10 tighten_guard
+    ("I10", "guardian may raise the cap", GUARD,
+     "next.max_lovelace_per_payment <= base.max_lovelace_per_payment,",
+     "next.max_lovelace_per_payment <= base.max_lovelace_per_payment + 1_000_000_000,", 1),
+    ("I10", "guardian may add recipients", GUARD,
+     "fn(address) { list.has(base.allowed_recipients, address) },", "fn(_address) { True },", 1),
+    ("I10", "guardian may extend the expiry", GUARD,
+     "next.expires_at <= base.expires_at,", "True,", 1),
+    ("I10", "measured against current only (pending freeze can be undone)", GUARD,
+     "Valid(p) -> Some(stricter(current, p))", "Valid(_) -> Some(current)", 1),
+    ("I10", "any signer accepted on the guardian path", GUARD,
+     "} else if !list.has(self.extra_signatories, guardian) {", "} else if False {", 1),
+    ("I10", "malformed proposal accepted", GUARD,
+     "Invalid(_) -> Some(ProposalMalformed)", "Invalid(_) -> None", 1),
+    ("I10", "guardian may close Settings", GUARD,
+     "None -> Some(SettingsClosed)", "None -> None", 1),
+    ("I10", "only the last input decides (decoy Settings launders)", GUARD,
+     "when found is {\n          Some(_) -> found", "when None is {\n          Some(_) -> found", 1),
+    ("I10", "any certificate accepted by publish", GUARD_VALIDATOR,
+     "withdraw_zero.accept_registration(certificate)", "True", 1),
+    ("I10", "refusals approved instead of failing", GUARD_VALIDATOR,
+     "Some(refusal) -> fail tighten_guard_check.message(refusal)", "Some(_) -> True", 1),
 ]
 
 
