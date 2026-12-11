@@ -69,8 +69,8 @@ The rule rejects a spend with the first violated invariant as its trace
 | I5 | No other value leaves: the wallet's non-ADA assets are equal on both legs; no proposal procedures, treasury donation or deposit-taking certificate (library `no_hidden_outflows`). | `value leaves outside the outputs` / `native assets may not move` |
 | I6 | Every input at the wallet credential carries the wallet NFT, so a second wallet or an NFT-less decoy cannot share one run of the rule (double satisfaction). | `wallet-address input without the wallet NFT` |
 | I7 | The validity range has a finite upper bound and the latest time it permits is `<= expires_at` (inclusive bound `t <= expires_at`; exclusive `t - 1 <= expires_at`). | `validity range has no upper bound` / `mandate expired` |
-| I8 | Stateless registration: the rule's own `spenders` entry is the marker `0` at registration and unchanged on every spend. | library failure |
-| I9 | Governed change: only a guardian `Propose` then an owner `Apply` after the delay changes the policy (stock Settings validator). | library failure |
+| I8 | Stateless registration: the rule's own `spenders` entry is the marker `0` at registration and unchanged on every spend. | fails inside the library (no Mandate trace) |
+| I9 | Governed change: only a guardian `Propose` then an owner `Apply` after the delay changes the policy (stock Settings validator). | fails inside the library (no Mandate trace) |
 | I11 | Ratchet: the effective policy is the stricter of `current` and a pending `next` (cap = min, allow-list = intersection, expiry = min). A tightening binds as soon as it is proposed; a loosening waits for the owner's apply. A pending `next` that fails I2 stops every spend. | as I2-I7 |
 
 ## Transactions
