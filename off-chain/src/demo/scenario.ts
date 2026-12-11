@@ -9,7 +9,7 @@
 // Every step is checked against the expected sequence (seed-data); any
 // deviation, or any disagreement between the Critic and the node, fails the run.
 
-import type { BuiltTx, UTxO } from "@meshsdk/core";
+import { type BuiltTx, cst, type UTxO } from "@meshsdk/core";
 import {
   applyPolicy,
   buildTx,
@@ -32,6 +32,11 @@ import type { Deployed } from "./deploy.js";
 import type { Actor, DemoNet } from "./net.js";
 
 const ADA = 1_000_000n;
+
+/** Bytes of an applied script's flat-encoded program (without the CBOR byte-string header). */
+function scriptSize(code: string): number {
+  return String(cst.deserializePlutusScript(code, "V3").rawBytes()).length / 2;
+}
 
 export type Beat = {
   n: number;
@@ -56,8 +61,34 @@ export type Beat = {
   agrees?: boolean;
   tx?: string;
   explorer?: string | null;
+  /** A submitted transaction's measured cost: fee, size and each redeemer's execution units. */
+  cost?: TxCost;
   at: string;
 };
+
+export type TxCost = {
+  feeLovelace: string;
+  sizeBytes: number;
+  redeemers: { tag: string; index: number; mem: number; steps: number }[];
+};
+
+const REDEEMER_TAGS = ["spend", "mint", "cert", "withdraw", "vote", "propose"];
+
+/** Fee, size and execution units of a built transaction, read from its bytes. */
+export function txCost(txCbor: string): TxCost {
+  const tx = cst.deserializeTx(txCbor);
+  const redeemers = tx.witnessSet().redeemers()?.values() ?? [];
+  return {
+    feeLovelace: tx.body().fee().toString(),
+    sizeBytes: txCbor.length / 2,
+    redeemers: redeemers.map((r) => ({
+      tag: REDEEMER_TAGS[Number(r.tag())] ?? String(r.tag()),
+      index: Number(r.index()),
+      mem: Number(r.exUnits().mem()),
+      steps: Number(r.exUnits().steps()),
+    })),
+  };
+}
 
 export type DemoLog = {
   network: "devnet" | "preprod";
@@ -72,6 +103,8 @@ export type DemoLog = {
     guardHash: string;
     merchant: string;
     attacker: string;
+    /** Applied script sizes: bytes of the flat-encoded program, parameters applied. */
+    scriptBytes: Record<string, number>;
   };
   beats: Beat[];
   agreement: { checked: number; agreed: number };
@@ -114,6 +147,13 @@ export async function runScenario(
       guardHash: d.guard.hash,
       merchant: net.merchant,
       attacker: net.attacker,
+      scriptBytes: {
+        settings_bound_limit: scriptSize(d.wallet.rule.code),
+        tighten_guard: scriptSize(d.guard.script.code),
+        smart_wallet: scriptSize(d.wallet.script.code),
+        settings_typed: scriptSize(d.s2.script.code),
+        settings: scriptSize(d.s1.script.code),
+      },
     },
     beats: [],
     agreement: { checked: 0, agreed: 0 },
@@ -271,6 +311,7 @@ export async function runScenario(
       await final.submit();
       await net.confirm(final.txHash, p.pays[0]!.address);
       beat.kind = "settled";
+      beat.cost = txCost(final.tx);
       beat.tx = final.txHash;
       beat.explorer = net.explorer(final.txHash);
       out(`  ${bold("settled")}   ${green("✓")} ${txLine(final.txHash)}`);
@@ -331,7 +372,16 @@ export async function runScenario(
     await built.submit();
     await net.confirm(built.txHash, d.s2.address);
     out(`  ${bold(actor.name.padEnd(9))} ${green("✓")} ${txLine(built.txHash)}`);
-    log.beats.push({ n, kind, actor: actor.name as Beat["actor"], title, tx: built.txHash, explorer: net.explorer(built.txHash), at: now() });
+    log.beats.push({
+      n,
+      kind,
+      actor: actor.name as Beat["actor"],
+      title,
+      tx: built.txHash,
+      explorer: net.explorer(built.txHash),
+      cost: txCost(built.tx),
+      at: now(),
+    });
   };
 
   // ── the run ───────────────────────────────────────────────────────────────

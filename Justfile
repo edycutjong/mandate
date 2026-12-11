@@ -47,6 +47,10 @@ deploy-preprod:
 eval-agents:
     @just -f off-chain/Justfile eval-agents
 
+# Script sizes, fees and execution units from the latest demo log (--preprod for the preprod run)
+measure *ARGS:
+    @just -f off-chain/Justfile measure {{ARGS}}
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
