@@ -1,12 +1,10 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of mandate
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+# Builds Mandate's two validators (settings_bound_limit, tighten_guard). The
+# contracts-library Settings and Smart Wallet validators are not built here:
+# they ship precompiled in @contracts-library/meshjs, and the off-chain
+# component applies their parameters.
 
 # Verbose traces stay in the compiled scripts: a rejected spend then reports
 # which Mandate invariant it broke (e.g. "mandate: payment exceeds the

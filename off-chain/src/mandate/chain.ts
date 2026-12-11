@@ -19,7 +19,11 @@ import { bundledBlueprint } from "../blueprint.generated.js";
 /** What every Mandate builder needs from a provider: reads and submits. */
 export type Provider = IFetcher & ISubmitter;
 
-type Blueprint = { validators: { title: string; compiledCode: string }[] };
+/** A CIP-57 Plutus blueprint (`blueprint/plutus.json`), as bundled at build time. */
+export type Blueprint = {
+  validators: { title: string; compiledCode: string; [key: string]: unknown }[];
+  [key: string]: unknown;
+};
 
 /** Whether `just build` bundled a blueprint into this build. */
 export function hasBundledBlueprint(): boolean {
@@ -31,7 +35,7 @@ export function hasBundledBlueprint(): boolean {
  * `<validator>.<purpose>` suffix (Aiken prefixes titles with the module name).
  */
 export function bundledValidator(suffix: string): string {
-  const blueprint = bundledBlueprint as Blueprint | null;
+  const blueprint = bundledBlueprint;
   if (!blueprint) throw new Error("No blueprint bundled: run `just build` first");
   const v = blueprint.validators.find(
     (x) => x.title === suffix || x.title.endsWith(`.${suffix}`),
