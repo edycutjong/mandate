@@ -5,9 +5,10 @@
 //   just demo --preprod            Cardano preprod, on the recorded deployment
 //   just deploy-preprod            deploy to preprod once (owner-run, keys in ~/.config/cardano/)
 //
-// Writes the run's log (devnet: off-chain/.demo/devnet-demo-log.json;
-// preprod: docs/preprod-demo-log.json) and docs/REJECTIONS.md. Exits non-zero
-// on any deviation from the expected sequence.
+// Writes the run's log and its rejection table: devnet runs to off-chain/.demo/
+// (gitignored; devnet hashes exist only on that run's chain), preprod runs to
+// docs/preprod-demo-log.json and docs/REJECTIONS.md. Exits non-zero on any
+// deviation from the expected sequence.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -76,7 +77,15 @@ function rejectionsMarkdown(log: DemoLog): string {
   const rows = log.beats
     .filter((b) => b.node && b.node.length > 0)
     .map((b) => {
-      const node = b.node!.map((f) => `${f.purpose} #${f.index}: ${f.traces.map((t) => `\`${t}\``).join(" ") || f.error}`).join("<br>");
+      const labels: Record<string, string> = b.critic
+        ? { withdraw: "the rule", spend: "Smart Wallet core" }
+        : { withdraw: "tighten_guard", spend: "Mandate Settings validator" };
+      const node = b
+        .node!.map(
+          (f) =>
+            `${f.purpose} #${f.index} (${labels[f.purpose] ?? "?"}): ${f.traces.map((t) => `\`${t}\``).join(" ") || "fails (no trace strings in this validator)"}`,
+        )
+        .join("<br>");
       const ledger = b.ledger ? `${b.ledger.phase2 ? "phase-2 failure; " : ""}${b.ledger.failingScripts.map((s) => `\`${s.replace(/\s+/g, " ")}\``).join(", ")}` : "";
       const critic = b.critic ? `${b.critic.verdict.toUpperCase()}: ${b.critic.reasons.join("; ")}` : "n/a (governance)";
       return `| ${b.n} | ${b.title} | ${b.actor} | ${critic} | ${node} | ${ledger} |`;
@@ -130,8 +139,10 @@ async function main() {
   const logPath = network === "preprod" ? join(repo, "docs/preprod-demo-log.json") : join(offChain, ".demo/devnet-demo-log.json");
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, `${JSON.stringify(log, null, 2)}\n`);
-  if (network === "preprod" || !flag("no-docs")) writeFileSync(join(repo, "docs/REJECTIONS.md"), rejectionsMarkdown(log));
-  out(`log: ${logPath.replace(`${repo}/`, "")} · docs/REJECTIONS.md · guardian cap ${ada(guardianCap)}`);
+  // Only a preprod run (hashes that resolve on a public explorer) writes the committed docs.
+  const rejections = network === "preprod" ? join(repo, "docs/REJECTIONS.md") : join(offChain, ".demo/REJECTIONS.md");
+  writeFileSync(rejections, rejectionsMarkdown(log));
+  out(`log: ${logPath.replace(`${repo}/`, "")} · ${rejections.replace(`${repo}/`, "")} · guardian cap ${ada(guardianCap)}`);
   if (!log.ok) process.exit(1);
 }
 

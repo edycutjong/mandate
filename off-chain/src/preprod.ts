@@ -36,7 +36,9 @@ export function createPreprodProvider(): { provider: PreprodProvider; kind: "koi
   const blockfrost = readEnvFile(join(configDir(), "blockfrost", "preprod.env"));
   const projectId = blockfrost?.BLOCKFROST_PROJECT_ID?.trim();
   if (projectId) return { provider: new BlockfrostProvider(projectId), kind: "blockfrost" };
-  return { provider: new KoiosProvider(KOIOS_PREPROD_URL), kind: "koios" };
+  // The network-name form: given a URL, Mesh sends `Authorization: Bearer
+  // undefined`, which Koios refuses on some endpoints (e.g. tx_info).
+  return { provider: new KoiosProvider("preprod"), kind: "koios" };
 }
 
 /**

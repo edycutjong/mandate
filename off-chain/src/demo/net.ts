@@ -116,8 +116,14 @@ export async function koiosEvaluate(tx: string, baseUrl = KOIOS_PREPROD_URL): Pr
     body: JSON.stringify({ jsonrpc: "2.0", method: "evaluateTransaction", params: { transaction: { cbor: tx } } }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`Koios /ogmios: HTTP ${res.status} ${await res.text()}`);
-  const body = (await res.json()) as OgmiosResponse;
+  // Koios answers a JSON-RPC error (including script failures) with HTTP 400.
+  const text = await res.text();
+  let body: OgmiosResponse;
+  try {
+    body = JSON.parse(text) as OgmiosResponse;
+  } catch {
+    throw new Error(`Koios /ogmios: HTTP ${res.status} ${text.slice(0, 300)}`);
+  }
   if (!body.error) return [];
   if (body.error.code !== 3010 || !Array.isArray(body.error.data)) {
     throw new Error(`Ogmios evaluateTransaction refused the transaction itself: ${JSON.stringify(body.error).slice(0, 600)}`);

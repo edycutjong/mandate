@@ -4,7 +4,7 @@ Measured run, 2026-12-12, on the author's machine (macOS, arm64; Yaci DevKit
 0.12, Aiken v1.1.24, Node 22):
 
 ```bash
-CARDANO_INIT_REQUIRE_DEVNET=1 just test     # exit 0, 124 s wall clock end to end
+CARDANO_INIT_REQUIRE_DEVNET=1 just test     # exit 0, 191 s wall clock end to end
 ```
 
 `CARDANO_INIT_REQUIRE_DEVNET=1` turns the devnet's graceful skip into a hard
@@ -13,9 +13,39 @@ failure, so a green run proves the devnet came up and the e2e suite ran.
 | Stage | Result |
 |---|---|
 | `aiken check` (on-chain) | 158 checks, 0 failed: 113 `settings_bound_limit`, 12 governance, 33 `tighten_guard` |
-| off-chain unit tests (no devnet) | 10 passed (`off-chain/src/mandate/mandate.test.ts`); the 20 e2e scenarios skip without a devnet |
+| off-chain unit tests (no devnet) | 31 passed: 10 Mandate (`off-chain/src/mandate/mandate.test.ts`) + 21 agent evals (`off-chain/src/agents/eval.test.ts`); the 26 devnet tests skip without a devnet |
 | devnet smoke test (`devnet/integration.test.mjs`) | passed: indexer serving, blueprint with 6 validator entries loaded |
-| devnet e2e (`off-chain/src/mandate.integration.test.ts`) | 20 passed in 83.7 s: 20 transactions settled, 28 rejections recorded |
+| devnet e2e (`off-chain/src/mandate.integration.test.ts`) | 20 passed in 82.8 s |
+| devnet agents e2e (`off-chain/src/agents/agents.integration.test.ts`) | 6 passed in 67.0 s: the `just demo` scenario step by step, then critic-vs-node agreement fixtures |
+| total vitest under `just test` | 57 passed (4 files) |
+
+Log of this run: `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on 2026-12-12 after the agents landed.
+The step-by-step e2e section below is from the earlier measured run (124 s wall; e2e 83.7 s, 20 transactions settled, 28 rejections).
+
+## Agents: the Critic against the node
+
+The Critic (`off-chain/src/agents/critic.ts`) re-implements the rule's checks
+off-chain on the decoded transaction bytes. The agents e2e suite builds real
+transactions on the devnet, unevaluated, and asserts that the Critic's verdict
+equals Ogmios' script evaluation of the same signed transaction: `ok` exactly
+when no script fails; when it flags, the rule fails with the Critic's first
+reason. 7 candidates come from the demo scenario (INV-1042 settles, INV-1043
+drain, its 12 ADA control, INV-1045 refund skim, INV-1044 before and after the
+apply, INV-1046 settles under the new cap), plus 6 fixtures:
+
+| Fixture | Critic | Node trace |
+|---|---|---|
+| exactly the 10 ADA cap | ok | (no failure) |
+| cap + 1 lovelace | `OverCap` (I3) | `mandate: payment exceeds the per-payment cap` |
+| no Settings reference input | `MissingSettings` (I1) | `mandate: no Mandate Settings reference input` |
+| 5 ADA payment + 3 ADA skimmed into the agent's change | `UnapprovedOutflow` (I4) | `mandate: wallet funds reach a non-allow-listed address` |
+| an NFT-less decoy input at the wallet address | `DecoyWalletInput` (I6) | `mandate: wallet-address input without the wallet NFT` (and the wallet core fails) |
+| 5 ADA after a guardian freeze proposal | `Expired` (I7 via I11) | `mandate: mandate expired` |
+
+The offline evals (`just eval-agents`, 21 tests) cover the agents spec's nine
+cases, the I11 ratchet in both directions, I5, I6 and I1, and a drift guard:
+every trace string the Critic expects is asserted to appear verbatim in
+`on-chain/lib/mandate_rule.ak`.
 
 The mutation test is not part of `just test` (about 2 minutes):
 `just -f on-chain/Justfile mutate` → 45 killed, 0 survived of 45 mutants
