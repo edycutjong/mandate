@@ -18,8 +18,8 @@ just test                              # the above, then 20 Yaci devnet e2e scen
 Aiken `fail` tests pass on any error, so each negative scenario `x()` in
 `on-chain/validators/settings_bound_limit.test.ak` has two tests:
 
-- `fail_x`: the full validator's `withdraw` handler rejects the transaction;
-- `reason_x`: the fixture is **ledger-balanced** (inputs + withdrawals =
+- `fail_<x>`: the full validator's `withdraw` handler rejects the transaction;
+- `reason_<x>`: the fixture is **ledger-balanced** (inputs + withdrawals =
   outputs + fee + donation + deposits) **and** `first_violation` returns exactly
   the expected `Violation`. A broken fixture or a different check firing first
   makes it fail.
