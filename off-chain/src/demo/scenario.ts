@@ -116,6 +116,8 @@ export type DemoLog = {
     /** Applied script sizes: bytes of the flat-encoded program, parameters applied. */
     scriptBytes: Record<string, number>;
   };
+  /** Per-transaction execution-unit limits, read from the network's protocol parameters at run time. */
+  limits?: { maxTxExMem: number; maxTxExSteps: number; epoch: number };
   beats: Beat[];
   agreement: { checked: number; agreed: number };
   deviations: string[];
@@ -123,6 +125,12 @@ export type DemoLog = {
 };
 
 type Out = (line: string) => void;
+
+/** The per-tx execution-unit limits of the network this run uses (never assumed: devnet and preprod differ). */
+async function txLimits(net: DemoNet): Promise<DemoLog["limits"]> {
+  const p = await net.provider.fetchProtocolParameters(Number.NaN);
+  return { maxTxExMem: Number(p.maxTxExMem), maxTxExSteps: Number(p.maxTxExSteps), epoch: p.epoch };
+}
 
 const c = (code: string) => (s: string) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
 const bold = c("1");
@@ -165,6 +173,7 @@ export async function runScenario(
         settings: scriptSize(d.s1.script.code),
       },
     },
+    limits: await txLimits(net),
     beats: [],
     agreement: { checked: 0, agreed: 0 },
     deviations: [],

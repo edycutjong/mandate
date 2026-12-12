@@ -239,14 +239,17 @@ function rejectionsMarkdown(log: DemoLog): string {
 function measurementsMarkdown(log: DemoLog): string {
   const costed = log.beats.filter((b) => b.cost);
   const fmt = (n: number) => n.toLocaleString("en-US");
-  const MAX_TX_MEM = 14_000_000;
-  const MAX_TX_STEPS = 10_000_000_000;
+  const lim = log.limits;
   return [
     "# Measurements",
     "",
-    `From \`just demo${log.network === "preprod" ? " --preprod" : ""}\` on **${log.network}**, ${log.startedAt}` +
-      (log.network === "devnet" ? " (local Yaci devnet; transaction hashes exist only on that run's chain)." : "."),
-    "Every number is read from the signed transaction bytes the run submitted (`off-chain/src/demo/scenario.ts` `txCost`).",
+    `From \`just demo${log.network === "devnet" ? "" : ` --${log.network}`}\` on **${log.network}**, ${log.startedAt}` +
+      (log.network === "devnet"
+        ? " (local Yaci devnet; transaction hashes exist only on that run's chain)."
+        : log.network === "preprod-eval"
+          ? " (evaluation only: nothing was submitted, no hash resolves on chain)."
+          : "."),
+    `Every number is read from the signed transaction bytes the run ${log.network === "preprod-eval" ? "evaluated" : "submitted"} (\`off-chain/src/demo/scenario.ts\` \`txCost\`).`,
     "",
     "## Script sizes (parameters applied; flat-encoded program bytes)",
     "",
@@ -254,9 +257,11 @@ function measurementsMarkdown(log: DemoLog): string {
     "|---|---|",
     ...Object.entries(log.deployment.scriptBytes).map(([k, v]) => `| \`${k}\` | ${fmt(v)} |`),
     "",
-    "## Submitted transactions",
+    `## ${log.network === "preprod-eval" ? "Evaluated" : "Submitted"} transactions`,
     "",
-    `Execution units per redeemer; the share is of the per-transaction limits (${fmt(MAX_TX_MEM)} memory, ${fmt(MAX_TX_STEPS)} steps).`,
+    lim
+      ? `Execution units per redeemer; the share is of the per-transaction limits read from ${log.network === "devnet" ? "devnet" : "preprod"}'s protocol parameters (epoch ${lim.epoch}): ${fmt(lim.maxTxExMem)} memory, ${fmt(lim.maxTxExSteps)} steps.`
+      : "Execution units per redeemer (this log predates recording the network's per-transaction limits, so no share is shown).",
     "",
     "| Step | Transaction | Fee | Size | Redeemers: memory / steps |",
     "|---|---|---|---|---|",
@@ -265,8 +270,8 @@ function measurementsMarkdown(log: DemoLog): string {
       const mem = c.redeemers.reduce((s, r) => s + r.mem, 0);
       const steps = c.redeemers.reduce((s, r) => s + r.steps, 0);
       const per = c.redeemers.map((r) => `${r.tag} #${r.index}: ${fmt(r.mem)} / ${fmt(r.steps)}`).join("<br>");
-      const total = c.redeemers.length
-        ? `<br>total ${(100 * mem / MAX_TX_MEM).toFixed(1)}% mem, ${(100 * steps / MAX_TX_STEPS).toFixed(1)}% steps`
+      const total = c.redeemers.length && lim
+        ? `<br>total ${(100 * mem / lim.maxTxExMem).toFixed(1)}% mem, ${(100 * steps / lim.maxTxExSteps).toFixed(1)}% steps`
         : "";
       const title = b.plan ? `${b.title}: ${b.plan.intent}` : b.title;
       return `| ${b.n} | ${title} | ${ada(BigInt(c.feeLovelace))} | ${fmt(c.sizeBytes)} B | ${per || "(no scripts)"}${total} |`;
