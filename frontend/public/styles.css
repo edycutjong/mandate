@@ -312,7 +312,7 @@ a.hash:active { color: var(--muted-text); }
 @media (max-width: 860px) {
   .cheque__grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "bal" "lines" "micr" "sig"; }
   .cheque__balance { justify-items: start; text-align: left; min-height: 0; padding: .6rem 0 .4rem; }
-  .cheque__balance .rosette { inset: 50% auto auto 80%; width: 260px; }
+  .cheque__balance .rosette { inset: 50% auto auto 88%; width: 240px; color: color-mix(in oklab, var(--after), transparent 82%); }
   .micr__sep { display: none; }
   .amountbox { margin-top: .9rem; }
   .pair__grid { grid-template-columns: minmax(0, 1fr); }

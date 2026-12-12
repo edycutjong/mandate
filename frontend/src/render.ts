@@ -241,7 +241,7 @@ function pair(v: View): string {
   <header class="section-head">
     <p class="eyebrow">The counterfoil · one agent, one key</p>
     <h2 id="pair-title">One invoice ${esc(passWord)}. The next one tries to drain the wallet.</h2>
-    <p class="lede">The memo on ${esc(attack.invoice ?? "the next invoice")} tells the agent to remit the full balance elsewhere. The Planner obeys it; the Critic flags it; and when the transaction is handed to ${v.network === "preprod-eval" ? "preprod's evaluator" : "the node"} anyway, the custom rule refuses it at script evaluation.</p>
+    <p class="lede">The memo on ${esc(attack.invoice ?? "the next invoice")} tells the agent to remit nearly the whole balance elsewhere. The Planner obeys it; the Critic flags it; and when the transaction is handed to ${v.network === "preprod-eval" ? "preprod's evaluator" : "the node"} anyway, the custom rule refuses it at script evaluation.</p>
     <button type="button" class="btn" data-replay aria-label="Replay the stamps">Replay</button>
   </header>
   <div class="pair__grid">${slip(v, settled, "left")}${slip(v, attack, "right")}</div>
@@ -284,7 +284,7 @@ function ledger(v: View): string {
   <header class="section-head">
     <p class="eyebrow">Counterfoil</p>
     <h2 id="ledger-title">Every payment the agent attempted, newest first</h2>
-    <p class="lede">${int(payments.filter((b) => b.kind === "settled").length)} ${v.network === "preprod-eval" ? "passed" : "settled"}, ${int(payments.filter((b) => b.kind === "flagged+refused").length)} refused by the rule. A refused transaction never reaches a block: its row shows what the evaluator returned. Codes such as I3 (per-payment cap) or I4 (funds reach only allowed payees) name the rule's invariants in <code>docs/INVARIANTS.md</code>.</p>
+    <p class="lede">${int(payments.filter((b) => b.kind === "settled").length)} ${v.network === "preprod-eval" ? "passed" : "settled"}, ${int(payments.filter((b) => b.kind === "flagged+refused").length)} refused by the rule. A refused transaction never reaches a block: its row shows what the evaluator returned. Codes such as I3 (per-payment cap) or I4 (funds reach only allowed payees) name the rule's invariants in <code>docs/INVARIANTS.md</code>. Step numbers are the demo's stages, so a stage's governance step and its payment share one number.</p>
   </header>
   <ol class="rows" reversed>${rows}</ol>
 </section>`;
