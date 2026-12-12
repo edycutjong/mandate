@@ -53,5 +53,14 @@ describe("docs agree with the code", () => {
     const doc = read("docs/INVARIANTS.md");
     expect(doc).toContain(`# ${mutants} mutants, each weakening one invariant`);
     expect(doc).toMatch(new RegExp(`\\*\\*${mutants} killed, 0 survived, 0 invalid of ${mutants}\\*\\*`));
+    expect(read("docs/TEST-RESULTS.md")).toContain(`→ ${mutants} killed, 0 survived, 0 invalid of ${mutants} mutants`);
+  });
+
+  it("INVARIANTS.md and TEST-RESULTS.md state the same devnet e2e count", () => {
+    const stated = read("docs/INVARIANTS.md").match(/then (\d+) Yaci devnet e2e scenarios/);
+    const measured = read("docs/TEST-RESULTS.md").match(/\| devnet e2e \(`off-chain\/src\/mandate\.integration\.test\.ts`\) \| (\d+) passed/);
+    expect(stated, "e2e count not found in docs/INVARIANTS.md").not.toBeNull();
+    expect(measured, "e2e row not found in docs/TEST-RESULTS.md").not.toBeNull();
+    expect(stated![1]).toBe(measured![1]);
   });
 });

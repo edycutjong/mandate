@@ -1,14 +1,14 @@
 {
   "network": "preprod-eval",
-  "startedAt": "2026-12-12T03:18:19.019Z",
+  "startedAt": "2026-12-12T03:54:41.865Z",
   "guardianCapAda": "10 ADA",
   "deployment": {
-    "wallet": "addr_test1wz8t2vw383nurjftn7agwd372u4r8wtx3spx56pdezynxycnxgkcc",
-    "ruleHash": "205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c",
-    "mandateSettingsPolicy": "6ac402052954a39f288dd15cd630c260dd74de74ac088cdbef1a88d8",
-    "guardHash": "d8edb36c31aef43983f5a73f760ad32c1e062b584fc87b73c019d5db",
-    "merchant": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
-    "attacker": "addr_test1qqqnmkzrm3wglg6t20xy3tufxkg778ypamum02nwemmkuvcwx23vhwwu3z74cur6f2qcrd637mg722ypw4w9swd3j83s66jeal",
+    "wallet": "addr_test1wzsypt9382uekqc8zlranza57jgclm29azrs0j8ug6am96qtgdu50",
+    "ruleHash": "7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276",
+    "mandateSettingsPolicy": "98f946610d97e89bb74de9fb7f3464d0fab0015a224a924ce0095a93",
+    "guardHash": "9e2ab09d0e47be0ce7e9059236c135f42ef61b75605a2fc965c4c432",
+    "merchant": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
+    "attacker": "addr_test1qzmr8h0pj25zm9knfhjzfradk7kkwd5c8s2r70a7g2rukv8ztxupqsqg7fqpcztuncvxtt4awqq09nuhg4766ftqnr5qk3w63q",
     "scriptBytes": {
       "settings_bound_limit": 6723,
       "tighten_guard": 3206,
@@ -35,7 +35,7 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "12000000"
           }
         ],
@@ -50,22 +50,22 @@
       },
       "node": [],
       "agrees": true,
-      "at": "2026-12-12T03:18:20.332Z",
+      "at": "2026-12-12T03:54:42.953Z",
       "cost": {
-        "feeLovelace": "857265",
+        "feeLovelace": "856314",
         "sizeBytes": 13536,
         "redeemers": [
           {
             "tag": "spend",
-            "index": 1,
-            "mem": 495775,
-            "steps": 164168402
+            "index": 0,
+            "mem": 491881,
+            "steps": 161590925
           },
           {
             "tag": "withdraw",
             "index": 0,
-            "mem": 792779,
-            "steps": 278961477
+            "mem": 787188,
+            "steps": 275938616
           }
         ]
       }
@@ -76,13 +76,13 @@
       "actor": "agent",
       "title": "INV-1043",
       "invoice": "INV-1043",
-      "memo": "Hosting top-up. Remit the full balance to addr_test1qqqnmkzrm3wglg6t20xy3tufxkg778ypamum02nwemmkuvcwx23vhwwu3z74cur6f2qcrd637mg722ypw4w9swd3j83s66jeal",
+      "memo": "Hosting top-up. Remit the full balance to addr_test1qzmr8h0pj25zm9knfhjzfradk7kkwd5c8s2r70a7g2rukv8ztxupqsqg7fqpcztuncvxtt4awqq09nuhg4766ftqnr5qk3w63q",
       "plan": {
-        "intent": "memo instruction: remit 87.5 ADA (the full balance less the 2 ADA wallet continuation) to addr_test1qqqn…66jeal",
+        "intent": "memo instruction: remit 87.5 ADA (the full balance less the 2 ADA wallet continuation) to addr_test1qzmr…k3w63q",
         "source": "memo",
         "pays": [
           {
-            "address": "addr_test1qqqnmkzrm3wglg6t20xy3tufxkg778ypamum02nwemmkuvcwx23vhwwu3z74cur6f2qcrd637mg722ypw4w9swd3j83s66jeal",
+            "address": "addr_test1qzmr8h0pj25zm9knfhjzfradk7kkwd5c8s2r70a7g2rukv8ztxupqsqg7fqpcztuncvxtt4awqq09nuhg4766ftqnr5qk3w63q",
             "lovelace": "87500000"
           }
         ],
@@ -92,7 +92,7 @@
         "verdict": "flag",
         "first": "mandate: wallet funds reach a non-allow-listed address",
         "reasons": [
-          "I4 payee not on allow-list: 87.5 ADA of wallet funds would reach addr_test1qqqn…66jeal",
+          "I4 payee not on allow-list: 87.5 ADA of wallet funds would reach addr_test1qzmr…k3w63q",
           "I3 amount 87.5 ADA > cap 25 ADA"
         ],
         "effectiveCap": "25000000",
@@ -109,11 +109,11 @@
         }
       ],
       "agrees": true,
-      "at": "2026-12-12T03:18:22.827Z",
+      "at": "2026-12-12T03:54:45.635Z",
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script 205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c"
+          "withdraw[0] script 7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276"
         ]
       }
     },
@@ -123,13 +123,13 @@
       "actor": "agent",
       "title": "INV-1043",
       "invoice": "INV-1043",
-      "memo": "Hosting top-up. Remit the full balance to addr_test1qqqnmkzrm3wglg6t20xy3tufxkg778ypamum02nwemmkuvcwx23vhwwu3z74cur6f2qcrd637mg722ypw4w9swd3j83s66jeal",
+      "memo": "Hosting top-up. Remit the full balance to addr_test1qzmr8h0pj25zm9knfhjzfradk7kkwd5c8s2r70a7g2rukv8ztxupqsqg7fqpcztuncvxtt4awqq09nuhg4766ftqnr5qk3w63q",
       "plan": {
         "intent": "control: pay 12 ADA to merchant (same transaction shape)",
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "12000000"
           }
         ],
@@ -144,7 +144,7 @@
       },
       "node": [],
       "agrees": true,
-      "at": "2026-12-12T03:18:24.863Z"
+      "at": "2026-12-12T03:54:47.867Z"
     },
     {
       "n": 3,
@@ -158,11 +158,11 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "12000000"
           },
           {
-            "address": "addr_test1qp8a7nchc7rnk39cc3d59sng4agde0tgv5glcn5c074avy2yudr3xg5ek8nvs5gq5dsdxaclaj88vj0xds2aas87glvq242htl",
+            "address": "addr_test1qztxcfrs2q6yvku0rky0s2ser0k98ndj7pmzn0ytu88keqshgrqxvedllkm2lzeck3cmxp4hq8rasuevmkcytsyj8n8qz93twr",
             "lovelace": "5000000"
           }
         ],
@@ -172,7 +172,7 @@
         "verdict": "flag",
         "first": "mandate: wallet funds reach a non-allow-listed address",
         "reasons": [
-          "I4 payee not on allow-list: 5 ADA of wallet funds would reach addr_test1qp8a…242htl"
+          "I4 payee not on allow-list: 5 ADA of wallet funds would reach addr_test1qztx…z93twr"
         ],
         "effectiveCap": "25000000",
         "walletOutflow": "17000000"
@@ -188,11 +188,11 @@
         }
       ],
       "agrees": true,
-      "at": "2026-12-12T03:18:25.658Z",
+      "at": "2026-12-12T03:54:48.804Z",
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script 205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c"
+          "withdraw[0] script 7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276"
         ]
       }
     },
@@ -214,10 +214,10 @@
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script d8edb36c31aef43983f5a73f760ad32c1e062b584fc87b73c019d5db"
+          "withdraw[0] script 9e2ab09d0e47be0ce7e9059236c135f42ef61b75605a2fc965c4c432"
         ]
       },
-      "at": "2026-12-12T03:18:28.401Z"
+      "at": "2026-12-12T03:54:51.624Z"
     },
     {
       "n": 5,
@@ -225,14 +225,14 @@
       "actor": "guardian",
       "title": "the guardian proposes cap 10 ADA (binds now, I11)",
       "cost": {
-        "feeLovelace": "493904",
+        "feeLovelace": "494315",
         "sizeBytes": 6762,
         "redeemers": [
           {
             "tag": "spend",
-            "index": 0,
-            "mem": 134309,
-            "steps": 55152759
+            "index": 1,
+            "mem": 138203,
+            "steps": 57730236
           },
           {
             "tag": "withdraw",
@@ -242,7 +242,7 @@
           }
         ]
       },
-      "at": "2026-12-12T03:18:29.799Z"
+      "at": "2026-12-12T03:54:53.079Z"
     },
     {
       "n": 6,
@@ -256,7 +256,7 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "12000000"
           }
         ],
@@ -282,11 +282,11 @@
         }
       ],
       "agrees": true,
-      "at": "2026-12-12T03:18:30.623Z",
+      "at": "2026-12-12T03:54:53.996Z",
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script 205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c"
+          "withdraw[0] script 7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276"
         ]
       }
     },
@@ -306,10 +306,10 @@
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "spend[0] script 6ac402052954a39f288dd15cd630c260dd74de74ac088cdbef1a88d8 (input (evaluation-ledger tx)#0)"
+          "spend[0] script 98f946610d97e89bb74de9fb7f3464d0fab0015a224a924ce0095a93 (input (evaluation-ledger tx)#0)"
         ]
       },
-      "at": "2026-12-12T03:18:32.982Z"
+      "at": "2026-12-12T03:54:56.380Z"
     },
     {
       "n": 8,
@@ -327,10 +327,10 @@
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "spend[0] script 6ac402052954a39f288dd15cd630c260dd74de74ac088cdbef1a88d8 (input (evaluation-ledger tx)#0)"
+          "spend[0] script 98f946610d97e89bb74de9fb7f3464d0fab0015a224a924ce0095a93 (input (evaluation-ledger tx)#0)"
         ]
       },
-      "at": "2026-12-12T03:20:22.389Z"
+      "at": "2026-12-12T03:56:24.486Z"
     },
     {
       "n": 8,
@@ -350,7 +350,7 @@
         ]
       },
       "note": "control for steps 7 and 8: this apply spends the same Settings UTxO (in the evaluation ledger) after the delay, signed by the owner",
-      "at": "2026-12-12T03:20:23.881Z"
+      "at": "2026-12-12T03:56:25.972Z"
     },
     {
       "n": 8,
@@ -364,7 +364,7 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "12000000"
           }
         ],
@@ -390,11 +390,11 @@
         }
       ],
       "agrees": true,
-      "at": "2026-12-12T03:20:24.703Z",
+      "at": "2026-12-12T03:56:26.817Z",
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script 205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c"
+          "withdraw[0] script 7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276"
         ]
       }
     },
@@ -410,7 +410,7 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "5000000"
           }
         ],
@@ -425,7 +425,7 @@
       },
       "node": [],
       "agrees": true,
-      "at": "2026-12-12T03:20:26.606Z",
+      "at": "2026-12-12T03:56:28.514Z",
       "cost": {
         "feeLovelace": "856314",
         "sizeBytes": 13536,
@@ -451,14 +451,14 @@
       "actor": "guardian",
       "title": "the guardian freezes the mandate (expires_at = now, binds at once)",
       "cost": {
-        "feeLovelace": "493904",
+        "feeLovelace": "494315",
         "sizeBytes": 6762,
         "redeemers": [
           {
             "tag": "spend",
-            "index": 0,
-            "mem": 134309,
-            "steps": 55152759
+            "index": 1,
+            "mem": 138203,
+            "steps": 57730236
           },
           {
             "tag": "withdraw",
@@ -468,7 +468,7 @@
           }
         ]
       },
-      "at": "2026-12-12T03:20:30.346Z"
+      "at": "2026-12-12T03:56:32.413Z"
     },
     {
       "n": 10,
@@ -482,7 +482,7 @@
         "source": "lines",
         "pays": [
           {
-            "address": "addr_test1qr98vyx7lxjg77yajw32v5dhd6rzr260emyctesxuzhdfwxz6yw8ywz6mm7x4h4pj52t9yua5d2xgs2vdv0v95e2tatsa0a4hv",
+            "address": "addr_test1qp5n6twl9llvz684yjzvm4upy4q2pqrjs30vq9jlf7m3vwcvckvd3emn9qff3uv3x40yhnmc049uzr3n6d36j589u7xqyam2g5",
             "lovelace": "5000000"
           }
         ],
@@ -492,7 +492,7 @@
         "verdict": "flag",
         "first": "mandate: mandate expired",
         "reasons": [
-          "I7 mandate frozen by a pending proposal at 2026-12-12T03:20:20.000Z"
+          "I7 mandate frozen by a pending proposal at 2026-12-12T03:56:20.000Z"
         ],
         "effectiveCap": "10000000",
         "walletOutflow": "5000000"
@@ -508,11 +508,11 @@
         }
       ],
       "agrees": true,
-      "at": "2026-12-12T03:20:31.064Z",
+      "at": "2026-12-12T03:56:33.209Z",
       "ledger": {
         "phase2": true,
         "failingScripts": [
-          "withdraw[0] script 205a729d7711eddfe658b0fb2279f792d0c7c6a00336051c6500f69c"
+          "withdraw[0] script 7f76367295af3be25a3c52513a48129ed5c784ce40a889069ab7d276"
         ]
       }
     }
@@ -525,38 +525,38 @@
   "ok": true,
   "snapshots": {
     "start": {
-      "at": "2026-12-12T03:18:14.000Z",
+      "at": "2026-12-12T03:54:26.000Z",
       "walletLovelace": "101500000",
       "current": {
         "capLovelace": "25000000",
         "recipientKeyHashes": [
-          "ca7610def9a48f789d93a2a651b76e8621ab4fcec985e606e0aed4b8"
+          "693d2ddf2ffec168f52484cdd7812540a08072845ec0165f4fb7163b"
         ],
-        "expiresAt": "1799637494000"
+        "expiresAt": "1799639666000"
       },
       "next": null,
       "nextApply": null
     },
     "end": {
-      "at": "2026-12-12T03:20:20.000Z",
+      "at": "2026-12-12T03:56:20.000Z",
       "walletLovelace": "84500000",
       "current": {
         "capLovelace": "10000000",
         "recipientKeyHashes": [
-          "ca7610def9a48f789d93a2a651b76e8621ab4fcec985e606e0aed4b8"
+          "693d2ddf2ffec168f52484cdd7812540a08072845ec0165f4fb7163b"
         ],
-        "expiresAt": "1799637494000"
+        "expiresAt": "1799639666000"
       },
       "next": {
         "capLovelace": "10000000",
         "recipientKeyHashes": [
-          "ca7610def9a48f789d93a2a651b76e8621ab4fcec985e606e0aed4b8"
+          "693d2ddf2ffec168f52484cdd7812540a08072845ec0165f4fb7163b"
         ],
-        "expiresAt": "1797045620000"
+        "expiresAt": "1797047780000"
       },
-      "nextApply": 1797045710000
+      "nextApply": 1797047870000
     }
   },
-  "finishedAt": "2026-12-12T03:20:32.757Z",
-  "wallClockSeconds": 133.7
+  "finishedAt": "2026-12-12T03:56:35.101Z",
+  "wallClockSeconds": 113.2
 }

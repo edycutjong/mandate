@@ -33,7 +33,8 @@ and their tests.
   lists the library's stock `asset_deposit_allow_list` with an empty list, so a
   deposit may add ADA but never a native asset (see `docs/INVARIANTS.md`,
   "Vulnerability classes": without it anyone could stuff the wallet with tokens
-  until the core's Spend check no longer fits a transaction).
+  until the core's Spend check no longer fits a transaction; measured with
+  `aiken check` at 100 tokens).
 - **Mandate Settings UTxO**: at `Script(settings_policy)`, carries the NFT
   `(settings_policy, settings_token_name)`; inline `SettingsDatum`:
 

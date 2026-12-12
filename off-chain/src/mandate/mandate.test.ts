@@ -12,7 +12,7 @@ import {
   settingsDatumOf,
 } from "./settings.js";
 import { explainRejection, ledgerVerdict, nodeEvaluation, subtractLovelace } from "./spend.js";
-import { mandateRuleScript, paymentKeyHash } from "./wallet.js";
+import { mandateRuleScript, paymentKeyHash, walletFromParams } from "./wallet.js";
 
 // Two preprod role addresses of this project (public data).
 const MERCHANT =
@@ -165,5 +165,24 @@ describe("rejection parsing", () => {
     expect(g.authorizer.scriptCbor).toBe(g.script.code);
     expect(tightenGuard({ guardianKeyHash: key("0b"), ownerKeyHash: key("0a") }).hash).not.toBe(g.hash);
     expect(() => tightenGuard({ guardianKeyHash: key("0a"), ownerKeyHash: key("0a") })).toThrow(/different keys/);
+  });
+
+  it("every wallet names the deposit guard as its only depositor unless opted out", () => {
+    const params = {
+      seedUtxo: { txHash: "0c".repeat(32), outputIndex: 0 },
+      settingsPolicy: key("0d"),
+      settingsTokenName: "73657474696e6773",
+      walletTokenName: key("0e"),
+      admin: { kind: "key" as const, hash: key("0f") },
+    };
+    const guarded = walletFromParams(params, key("10"), 0);
+    expect(guarded.depositGuard).toBeDefined();
+    expect(guarded.datum.depositors).toEqual([{ scriptHash: guarded.depositGuardHash, data: 0 }]);
+    expect(guarded.datum.spenders).toEqual([{ scriptHash: guarded.ruleHash, data: 0 }]);
+    const open = walletFromParams(params, key("10"), 0, undefined, false);
+    expect(open.depositGuard).toBeUndefined();
+    expect(open.datum.depositors).toEqual([]);
+    expect(open.hash).toBe(guarded.hash);
+    expect(open.ruleHash).toBe(guarded.ruleHash);
   });
 });

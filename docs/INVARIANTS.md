@@ -12,7 +12,7 @@ Aiken only.
 ```
 just test-on-chain                     # aiken check: 189 checks (113 rule + 12 governance + 33 tighten_guard + 10 stacked + 21 vulnerability classes)
 just -f on-chain/Justfile mutate       # 48 mutants, each weakening one invariant
-just test                              # the above, then 21 Yaci devnet e2e scenarios (off-chain/src/mandate.integration.test.ts)
+just test                              # the above, then 22 Yaci devnet e2e scenarios (off-chain/src/mandate.integration.test.ts)
 ```
 
 `just test` skips the devnet scenarios when no Yaci devnet can be started;
@@ -126,9 +126,9 @@ check's own cost:
 | 100 | 753,632 / 264,997,985 | 22,963,921 / 6,776,656,681 |
 
 Preprod's per-transaction limit is 17,500,000 mem / 10,000,000,000 cpu (Koios
-`epoch_params`, epoch 331), so at 100 tokens the core check alone needs 131 %
-of the memory a whole transaction may use: an agent could not spend from such
-a wallet (the owner could still `Close` it; closing does not walk the value).
+`epoch_params`, epoch 331), so at 100 tokens the core check alone, as `aiken check` costs it, needs
+131 % of the memory a whole transaction may use: an agent could not spend from
+such a wallet (the owner could still `Close` it; closing does not walk the value).
 The exact token count at which an unguarded wallet stops being spendable was
 not measured; the guard removes the question.
 

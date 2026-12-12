@@ -44,7 +44,7 @@ export type Deployment = {
   walletConfig: { params: SettingsParams; policyId: string; address: string };
   mandateSettings: { params: SettingsParams; policyId: string; address: string };
   guard: { hash: string; guardianKeyHash: string; ownerKeyHash: string };
-  wallet: { params: WalletParams; hash: string; address: string; tokenName: string; ruleHash: string };
+  wallet: { params: WalletParams; hash: string; address: string; tokenName: string; ruleHash: string; depositGuard?: boolean };
   initialPolicy: { maxLovelacePerPayment: string; allowedRecipients: string[]; expiresAt: string };
   steps: DeployStep[];
 };
@@ -62,7 +62,8 @@ export type Deployed = {
 export function rebuild(record: Deployment): Deployed {
   const s1 = settingsInstance(record.walletConfig.params, false, 0);
   const s2 = settingsInstance(record.mandateSettings.params, true, 0);
-  const wallet = walletFromParams(record.wallet.params, s2.policyId, 0);
+  // A record without the field predates the deposit guard.
+  const wallet = walletFromParams(record.wallet.params, s2.policyId, 0, undefined, record.wallet.depositGuard ?? false);
   const guard = tightenGuard({ guardianKeyHash: record.guard.guardianKeyHash, ownerKeyHash: record.guard.ownerKeyHash });
   // The rebuilt scripts must be the deployed ones, byte for byte.
   const checks: [string, string, string][] = [
@@ -215,7 +216,7 @@ export async function deploy(net: DemoNet, log: Log): Promise<Deployed> {
     walletConfig: { params: s1.settings.params, policyId: s1.settings.policyId, address: s1.settings.address },
     mandateSettings: { params: s2.settings.params, policyId: s2.settings.policyId, address: s2.settings.address },
     guard: { hash: guard.hash, guardianKeyHash: net.guardian.key, ownerKeyHash: net.owner.key },
-    wallet: { params: w.params, hash: w.hash, address: w.address, tokenName: w.tokenName, ruleHash: w.ruleHash },
+    wallet: { params: w.params, hash: w.hash, address: w.address, tokenName: w.tokenName, ruleHash: w.ruleHash, depositGuard: w.depositGuard !== undefined },
     initialPolicy: {
       maxLovelacePerPayment: initialPolicy.maxLovelacePerPayment.toString(),
       allowedRecipients: initialPolicy.allowedRecipients,

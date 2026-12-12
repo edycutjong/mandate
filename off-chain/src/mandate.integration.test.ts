@@ -614,6 +614,10 @@ const s2View = async () =>
     // A third wallet whose `spenders` = { settings_bound_limit, the library's
     // stock lovelace_spending_period_limit (20 ADA per day) }. Mandate bounds
     // each payment (10 ADA cap now), the period limit bounds their sum.
+    // The period is one UTC day; three payments must fall in the same one.
+    // Near midnight, wait for the new day rather than straddle it.
+    const toMidnight = 86_400_000 - (Date.now() % 86_400_000);
+    if (toMidnight < 180_000) await new Promise((r) => setTimeout(r, toMidnight + 5_000));
     const common = { provider: ctx.provider, network: ctx.network, networkId: 0 as const };
     const minted = await mintMandateWallet({
       ...common,
@@ -679,7 +683,7 @@ const s2View = async () =>
     );
     expect(v2.failingScripts).toContain(`RewardingScript (ScriptCredential ${stacked.ruleHash})`);
     expect(nodeFailures(v2.node)).toContain(`withdraw: ${R.overCap}`);
-  }, 300_000);
+  }, 480_000);
 
   it("deposit guard: anyone may add ADA, nobody may stuff the wallet with tokens", async () => {
     // docs/INVARIANTS.md "Token security": the wallet's only depositor is the
