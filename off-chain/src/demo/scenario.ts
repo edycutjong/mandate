@@ -128,6 +128,7 @@ type Out = (line: string) => void;
 
 /** The per-tx execution-unit limits of the network this run uses (never assumed: devnet and preprod differ). */
 async function txLimits(net: DemoNet): Promise<DemoLog["limits"]> {
+  // NaN = the current epoch (Mesh providers: Koios/Blockfrost/Yaci map NaN to "latest"; the evaluation ledger ignores it).
   const p = await net.provider.fetchProtocolParameters(Number.NaN);
   return { maxTxExMem: Number(p.maxTxExMem), maxTxExSteps: Number(p.maxTxExSteps), epoch: p.epoch };
 }
