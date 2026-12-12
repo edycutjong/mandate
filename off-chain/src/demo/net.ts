@@ -5,13 +5,25 @@
 // `evaluateTransaction`), the arbiter the Critic is checked against.
 
 import { type IFetcher, MeshWallet, type NetworkInput, type UTxO, YaciProvider } from "@meshsdk/core";
-import { chainTime, devnetNetwork, type NodeScriptFailure, nodeEvaluation, paymentKeyHash, type Provider } from "../mandate/index.js";
+import {
+  chainTime,
+  devnetNetwork,
+  explainRejection,
+  type LedgerVerdict,
+  ledgerVerdict,
+  type NodeScriptFailure,
+  nodeEvaluation,
+  paymentKeyHash,
+  type Provider,
+} from "../mandate/index.js";
+import { EvaluationLedger, evaluationVerdict } from "./shadow.js";
 import { createPreprodProvider, ensureRoleKey, KOIOS_PREPROD_URL, koiosTip, roleAddress, roleWallet } from "../preprod.js";
 
 export type Actor = { name: string; w: MeshWallet; address: string; key: string };
 
 export type DemoNet = {
-  kind: "devnet" | "preprod";
+  /** `preprod-eval`: preprod's evaluator + an in-memory ledger, nothing submitted (demo/shadow.ts). */
+  kind: "devnet" | "preprod" | "preprod-eval";
   provider: Provider & IFetcher & { submitTx(tx: string): Promise<string> };
   network: NetworkInput;
   networkId: 0;
@@ -29,6 +41,8 @@ export type DemoNet = {
   /** Wait until a transaction is on chain (and, if given, pays `address`). */
   confirm(txHash: string, address?: string): Promise<void>;
   explorer(txHash: string): string | null;
+  /** What a refused submission said: the failing scripts it names. */
+  verdict(err: unknown): LedgerVerdict;
   /** Demo parameters: Settings apply delay and mandate lifetime. */
   applyDelayMs: number;
   mandateLifetimeMs: number;
@@ -89,6 +103,7 @@ export async function devnet(indexerUrl: string, adminUrl: string): Promise<Demo
     evaluate: (tx) => nodeEvaluation(provider, tx),
     confirm: (h, a) => confirmLoop(provider, h, a, 1500, 180_000),
     explorer: () => null,
+    verdict: (err) => ledgerVerdict(explainRejection(err)),
     applyDelayMs: 10_000,
     mandateLifetimeMs: 24 * 3600 * 1000,
   };
@@ -176,6 +191,49 @@ export async function preprod(): Promise<DemoNet> {
     evaluate: (tx) => koiosEvaluate(tx),
     confirm: (h, a) => confirmLoop(provider, h, a, 5000, 420_000),
     explorer: (h) => `https://preprod.cardanoscan.io/transaction/${h}`,
+    verdict: (err) => ledgerVerdict(explainRejection(err)),
+    applyDelayMs: 60_000,
+    mandateLifetimeMs: 30 * 24 * 3600 * 1000,
+  };
+}
+
+/**
+ * Cardano PREPROD's script evaluator over an in-memory ledger (demo/shadow.ts):
+ * no tADA, nothing submitted, no transaction on chain afterwards. Fresh role
+ * keys every run (never written anywhere), funded with made-up UTxOs.
+ */
+export async function preprodEval(): Promise<DemoNet> {
+  const { provider: koios } = createPreprodProvider();
+  const ledger = new EvaluationLedger(koios);
+  const actor = async (name: string, ada: number[]): Promise<Actor> => {
+    const brewed = MeshWallet.brew();
+    const words = Array.isArray(brewed) ? brewed : String(brewed).split(" ");
+    const w = new MeshWallet({ networkId: 0, fetcher: ledger as never, submitter: ledger, key: { type: "mnemonic", words } });
+    await w.init();
+    const address = await w.getChangeAddress();
+    ada.forEach((a, i) => ledger.seed(address, BigInt(a) * 1_000_000n, `${name} ${i} ${address}`));
+    return { name, w, address, key: paymentKeyHash(address) };
+  };
+  return {
+    kind: "preprod-eval",
+    provider: ledger as unknown as DemoNet["provider"],
+    network: "preprod",
+    networkId: 0,
+    owner: await actor("owner", [500, 20]),
+    guardian: await actor("guardian", [50, 20]),
+    agent: await actor("agent", [100, 20]),
+    merchant: (await actor("merchant", [])).address,
+    attacker: (await actor("attacker", [])).address,
+    now: async () => (await koiosTip()).time * 1000,
+    evaluate: async (tx) => (await ledger.evaluate(tx)).failures,
+    confirm: async (h, a) => {
+      const outs = await ledger.fetchUTxOs(h);
+      if (!outs.length || (a !== undefined && !outs.some((u) => u.output.address === a))) {
+        throw new Error(`tx ${h} is not in the evaluation ledger${a ? ` with an output at ${a}` : ""}`);
+      }
+    },
+    explorer: () => null,
+    verdict: evaluationVerdict,
     applyDelayMs: 60_000,
     mandateLifetimeMs: 30 * 24 * 3600 * 1000,
   };

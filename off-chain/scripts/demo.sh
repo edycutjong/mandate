@@ -1,12 +1,13 @@
-# `just demo [--cap ADA] [--preprod]`: the Mandate agent demo.
+# `just demo [--cap ADA] [--preprod | --preprod-eval]`: the Mandate agent demo.
 # Devnet (default): reuse a running Yaci devnet (`just -f devnet/Justfile dev`)
 # if one answers on localhost:8080, otherwise start a throwaway one for the run.
 # Preprod: Koios keyless, the recorded deployment, keys from ~/.config/cardano/.
+# Preprod-eval: preprod's evaluator over an in-memory ledger; no tADA, nothing submitted.
 set -eu
 cd "$(dirname "$0")/.."
 npm run --silent bundle-blueprint >/dev/null
 case " $* " in
-  *" --preprod "*|*" --network preprod "*) exec npx tsx src/demo/main.ts "$@" ;;
+  *" --preprod "*|*" --network preprod "*|*" --preprod-eval "*|*" --network preprod-eval "*) exec npx tsx src/demo/main.ts "$@" ;;
 esac
 if [ "${CARDANO_NETWORK:-}" = "preprod" ] && [ -z "${MANDATE_DEMO_DEVNET:-}" ]; then
   exec npx tsx src/demo/main.ts --preprod "$@"

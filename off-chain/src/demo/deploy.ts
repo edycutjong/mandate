@@ -38,7 +38,7 @@ export const WALLET_DEPOSIT = 100n * ADA;
 export type DeployStep = { step: string; tx: string; explorer: string | null };
 
 export type Deployment = {
-  network: "devnet" | "preprod";
+  network: "devnet" | "preprod" | "preprod-eval";
   deployedAt: string;
   roles: { owner: string; guardian: string; agent: string; merchant: string; attacker: string };
   walletConfig: { params: SettingsParams; policyId: string; address: string };
@@ -154,7 +154,7 @@ export async function deploy(net: DemoNet, log: Log): Promise<Deployed> {
     await built.submit();
     await net.confirm(built.txHash, address);
     steps.push({ step, tx: built.txHash, explorer: net.explorer(built.txHash) });
-    log(`${step}: ${built.txHash}`);
+    log(`${step}: ${net.kind === "preprod-eval" ? "applied in the evaluation ledger (not on chain)" : built.txHash}`);
     return built.txHash;
   };
   if (net.kind === "preprod") {

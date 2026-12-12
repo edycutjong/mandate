@@ -24,7 +24,7 @@ import {
   requireSettings,
   requireWalletUtxo,
 } from "../mandate/index.js";
-import { roleAddress } from "../preprod.js";
+import { koiosTip, roleAddress } from "../preprod.js";
 import { ada } from "../agent/critic.js";
 import {
   type Deployed,
@@ -36,7 +36,8 @@ import {
   underfundedRoles,
   WALLET_DEPOSIT,
 } from "./deploy.js";
-import { type DemoNet, devnet, preprod } from "./net.js";
+import { type DemoNet, devnet, preprod, preprodEval } from "./net.js";
+import type { EvaluationLedger } from "./shadow.js";
 import { type DemoLog, runScenario } from "./scenario.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -45,7 +46,7 @@ const repo = join(offChain, "..");
 const PREPROD_RECORD = join(offChain, "deployments/preprod.json");
 
 // Strict flags: an unknown or valueless flag is an error, never a silent default.
-const FLAGS = new Set(["preprod", "deploy-only", "measure"]);
+const FLAGS = new Set(["preprod", "preprod-eval", "deploy-only", "measure"]);
 const VALUED = new Set(["cap", "network"]);
 const opts = new Map<string, string>();
 const argv = process.argv.slice(2);
@@ -53,7 +54,7 @@ for (let i = 0; i < argv.length; i++) {
   const m = argv[i]!.match(/^--([a-z-]+)(?:=(.*))?$/);
   const name = m?.[1];
   if (!m || !name || (!FLAGS.has(name) && !VALUED.has(name))) {
-    console.error(`unknown argument ${argv[i]}: use --cap <ADA>, --preprod, --network devnet|preprod, --deploy-only, --measure`);
+    console.error(`unknown argument ${argv[i]}: use --cap <ADA>, --preprod, --preprod-eval, --network devnet|preprod|preprod-eval, --deploy-only, --measure`);
     process.exit(2);
   }
   if (VALUED.has(name)) {
@@ -67,12 +68,21 @@ for (let i = 0; i < argv.length; i++) {
 }
 const flag = (name: string) => opts.has(name);
 const value = (name: string) => opts.get(name);
-if (value("network") !== undefined && !["devnet", "preprod"].includes(value("network")!)) {
-  console.error(`--network is devnet or preprod (got ${value("network")})`);
+if (value("network") !== undefined && !["devnet", "preprod", "preprod-eval"].includes(value("network")!)) {
+  console.error(`--network is devnet, preprod or preprod-eval (got ${value("network")})`);
   process.exit(2);
 }
 
-const network = flag("preprod") || value("network") === "preprod" ? "preprod" : "devnet";
+const network: DemoNet["kind"] =
+  flag("preprod-eval") || value("network") === "preprod-eval"
+    ? "preprod-eval"
+    : flag("preprod") || value("network") === "preprod"
+      ? "preprod"
+      : "devnet";
+if (flag("preprod") && flag("preprod-eval")) {
+  console.error("--preprod and --preprod-eval are exclusive");
+  process.exit(2);
+}
 const deployOnly = flag("deploy-only");
 const capAda = value("cap") ?? "10";
 if (!/^\d+(\.\d{1,6})?$/.test(capAda) || Number(capAda) <= 0) {
@@ -265,6 +275,101 @@ function measurementsMarkdown(log: DemoLog): string {
   ].join("\n");
 }
 
+/**
+ * docs/PREPROD-EVALUATION.md, from `just demo --preprod-eval`: what preprod's
+ * own evaluator said about every transaction of the deploy and the demo. No
+ * transaction hash appears: none of these transactions exists on chain.
+ */
+async function preprodEvaluationMarkdown(
+  log: DemoLog,
+  d: Deployed,
+  ledger: EvaluationLedger,
+  start: Awaited<ReturnType<typeof koiosTip>>,
+): Promise<string> {
+  const end = await koiosTip();
+  const p = await ledger.protocol();
+  const fmt = (n: number | bigint) => Number(n).toLocaleString("en-US");
+  const applied = new Map(ledger.applied.map((a) => [a.hash, a]));
+  const budgets = (hash: string | undefined) => {
+    const a = hash ? applied.get(hash) : undefined;
+    if (!a) return "";
+    return a.budgets.length ? a.budgets.map((b) => `${b.purpose}[${b.index}] ${fmt(b.memory)} / ${fmt(b.cpu)}`).join("<br>") : "(no scripts)";
+  };
+  const sizeFee = (hash: string | undefined) => {
+    const a = hash ? applied.get(hash) : undefined;
+    return a ? `${fmt(a.size)} B, ${ada(a.fee)}` : "";
+  };
+  const deployRows = d.record.steps.map((s, i) => `| ${i + 1} | ${s.step} | ${budgets(s.tx) || "?"} | ${sizeFee(s.tx)} |`);
+  const beatRows = log.beats.map((b) => {
+    const title = b.plan ? `${b.title}: ${b.plan.intent}` : b.title;
+    const critic = b.critic ? `${b.critic.verdict.toUpperCase()}${b.critic.first ? ` (${b.critic.first})` : ""}` : "n/a (governance)";
+    const evaluator =
+      b.node && b.node.length
+        ? `**fails**: ${b.node.map((f) => `${f.purpose}[${f.index}] ${f.traces.map((t) => `\`${t}\``).join(" ") || "(no trace strings in this validator)"}`).join("<br>")}`
+        : b.tx
+          ? `passes: ${budgets(b.tx)}`
+          : b.node
+            ? "passes (a control: evaluated, never submitted)"
+            : "not evaluated";
+    const outcome = b.tx
+      ? `applied (${sizeFee(b.tx)})`
+      : b.ledger
+        ? `refused: ${b.ledger.failingScripts.map((x) => `\`${x.replace(/ \(input [0-9a-f]+#\d+\)$/, "")}\``).join(", ") || "?"}`
+        : "not submitted";
+    return `| ${b.n} | ${title} | ${b.actor} | ${critic} | ${evaluator} | ${outcome} |`;
+  });
+  return [
+    "# Preprod evaluation (no tADA, nothing submitted)",
+    "",
+    `Generated by \`just demo --preprod-eval\` ${log.startedAt}: preprod tip epoch ${start.epoch} slot ${fmt(start.slot)} at the start,`,
+    `epoch ${end.epoch} slot ${fmt(end.slot)} at the end; ${log.wallClockSeconds} s. Guardian's proposed cap: ${log.guardianCapAda}.`,
+    "",
+    "The same deploy and demo code as `just demo`, but every transaction goes to **Cardano preprod's own script evaluator**",
+    "(Ogmios `evaluateTransaction` through Koios, keyless) instead of a local devnet, with every output it reads passed as",
+    "`additionalUtxo`. Preprod's live protocol parameters, Plutus V3 cost model and clock apply. A transaction whose scripts",
+    "pass is then checked against the ledger rules modelled in `off-chain/src/demo/shadow.ts` (inputs unspent, valid",
+    "Ed25519 witnesses for key inputs, collateral and required signers, value conservation incl. mint and deposits, fee,",
+    "declared vs measured execution units, size, collateral %, validity range vs preprod's slot, withdrawals only from",
+    "registered reward accounts) and applied to an in-memory UTxO set. The role keys are fresh per run and start with",
+    "made-up UTxOs.",
+    "",
+    "**What this is not:** settlement. Nothing was submitted, no block holds these transactions, and no hash from this run",
+    "resolves on an explorer; consensus and the ledger rules not listed above (e.g. min-ADA per output) were not checked.",
+    "On-chain evidence is the funded `just demo --preprod` run (`docs/DEPLOYMENTS.md`, `docs/REJECTIONS.md`) when present.",
+    "",
+    `Protocol parameters read from preprod (epoch ${p.epoch}): fee ${p.minFeeA} lovelace/B + ${fmt(p.minFeeB)}, max tx ${fmt(p.maxTxSize)} B,`,
+    `max execution units per tx ${fmt(BigInt(p.maxTxExMem))} memory / ${fmt(BigInt(p.maxTxExSteps))} steps.`,
+    "",
+    "## Deployment",
+    "",
+    "Budgets are what preprod's evaluator measured (memory / cpu steps) for each redeemer.",
+    "",
+    "| # | Step | Preprod evaluator: redeemer memory / cpu | Size, fee |",
+    "|---|---|---|---|",
+    ...deployRows,
+    "",
+    "## Demo",
+    "",
+    "\"Critic\" is the agent's pre-check on the exact transaction bytes (`off-chain/src/agent/critic.ts`), with its first",
+    "violation. \"Preprod evaluator\" is preprod's verdict on the signed transaction: every failing script with its traces,",
+    "or the measured budgets when all pass. A refused transaction is never applied.",
+    "",
+    "| Step | Transaction | Signed by | Critic | Preprod evaluator | Evaluation ledger |",
+    "|---|---|---|---|---|---|",
+    ...beatRows,
+    "",
+    `Critic and preprod's evaluator agreed on ${log.agreement.agreed} of ${log.agreement.checked} candidate payments.` +
+      (log.deviations.length ? ` Deviations: ${log.deviations.join("; ")}.` : " No deviation from the expected sequence."),
+    "",
+    "## Script sizes (parameters applied; flat-encoded program bytes)",
+    "",
+    "| Script | Bytes |",
+    "|---|---|",
+    ...Object.entries(log.deployment.scriptBytes).map(([k, v]) => `| \`${k}\` | ${fmt(v)} |`),
+    "",
+  ].join("\n");
+}
+
 async function main() {
   if (flag("measure")) {
     const preprodLog = join(repo, "docs/preprod-demo-log.json");
@@ -282,11 +387,19 @@ async function main() {
   }
   let net: DemoNet;
   let d: Deployed;
+  let evalStart: Awaited<ReturnType<typeof koiosTip>> | undefined;
   if (network === "preprod") {
     net = await preprod();
     d = await preprodDeployment(net);
     if (deployOnly) return;
     await preparePreprodRun(net, d);
+  } else if (network === "preprod-eval") {
+    const tip = await koiosTip();
+    out(`preprod-eval: preprod's evaluator (Koios keyless, tip epoch ${tip.epoch} slot ${tip.slot}) over an in-memory ledger; nothing is submitted`);
+    net = await preprodEval();
+    evalStart = tip;
+    d = await deploy(net, (l) => out(`  deploy · ${l}`));
+    if (deployOnly) return;
   } else {
     const indexer = (process.env.INDEXER_URL ?? "").trim();
     if (!indexer) {
@@ -298,13 +411,22 @@ async function main() {
     d = await deploy(net, (l) => out(`  deploy · ${l}`));
   }
   const log = await runScenario(net, d, { guardianCap, out });
-  const logPath = network === "preprod" ? join(repo, "docs/preprod-demo-log.json") : join(offChain, ".demo/devnet-demo-log.json");
+  const logPath = network === "preprod" ? join(repo, "docs/preprod-demo-log.json") : join(offChain, `.demo/${network}-demo-log.json`);
   mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, `${JSON.stringify(log, null, 2)}\n`);
   // Only a preprod run (hashes that resolve on a public explorer) writes the committed docs.
-  const rejections = network === "preprod" ? join(repo, "docs/REJECTIONS.md") : join(offChain, ".demo/REJECTIONS.md");
+  const rejections =
+    network === "preprod"
+      ? join(repo, "docs/REJECTIONS.md")
+      : join(offChain, network === "devnet" ? ".demo/REJECTIONS.md" : `.demo/${network}-REJECTIONS.md`);
   writeFileSync(rejections, rejectionsMarkdown(log));
   writeFileSync(rejections.replace("REJECTIONS.md", "MEASUREMENTS.md"), measurementsMarkdown(log));
+  if (network === "preprod-eval") {
+    // Committed: no transaction hash in it (none exists on chain), only what preprod's evaluator said.
+    const doc = join(repo, "docs/PREPROD-EVALUATION.md");
+    writeFileSync(doc, await preprodEvaluationMarkdown(log, d, net.provider as unknown as EvaluationLedger, evalStart!));
+    out(`wrote docs/PREPROD-EVALUATION.md`);
+  }
   out(`log: ${logPath.replace(`${repo}/`, "")} · ${rejections.replace(`${repo}/`, "")} · guardian cap ${ada(guardianCap)}`);
   if (!log.ok) process.exit(1);
 }

@@ -14,8 +14,6 @@ import {
   applyPolicy,
   buildTx,
   decodeMandateSettings,
-  explainRejection,
-  ledgerVerdict,
   lovelaceOf,
   type MandatePolicy,
   type NodeScriptFailure,
@@ -103,7 +101,7 @@ export function txCost(txCbor: string): TxCost {
 }
 
 export type DemoLog = {
-  network: "devnet" | "preprod";
+  network: "devnet" | "preprod" | "preprod-eval";
   startedAt: string;
   finishedAt?: string;
   wallClockSeconds?: number;
@@ -187,6 +185,7 @@ export async function runScenario(
   const now = () => new Date().toISOString();
   const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
   const txLine = (h: string) => {
+    if (net.kind === "preprod-eval") return dim("in the evaluation ledger (not on chain)");
     const url = net.explorer(h);
     return url ? `${h}\n            ${dim(url)}` : h;
   };
@@ -196,7 +195,7 @@ export async function runScenario(
   /** Report the node's evaluation of a signed tx. `labels` names the scripts by purpose. */
   const showNode = (node: NodeScriptFailure[], labels: Record<string, string>) => {
     if (node.length === 0) {
-      out(`  ${bold("node")}      ${green("PASSES")} script evaluation (Ogmios)`);
+      out(`  ${bold("node")}      ${green("PASSES")} script evaluation (Ogmios${net.kind === "preprod-eval" ? " on preprod, via Koios" : ""})`);
       return;
     }
     for (const f of node) {
@@ -216,10 +215,10 @@ export async function runScenario(
     try {
       await net.provider.submitTx(signed);
     } catch (err) {
-      const v = ledgerVerdict(explainRejection(err));
+      const v = net.verdict(err);
       const named = v.failingScripts.some((x) => x.includes(expectScript));
       out(
-        `  ${bold("ledger")}    ${v.phase2 && named ? red("REFUSED") : yellow("ERROR")} ${v.phase2 ? "phase-2 (scripts failed), " : ""}${v.failingScripts.map((x) => x.replace(/\s+/g, " ")).join("; ") || v.raw.slice(0, 200)}`,
+        `  ${bold(net.kind === "preprod-eval" ? "eval-ledg" : "ledger")}${net.kind === "preprod-eval" ? " " : "    "}${v.phase2 && named ? red("REFUSED") : yellow("ERROR")} ${v.phase2 ? "phase-2 (scripts failed), " : ""}${v.failingScripts.map((x) => x.replace(/\s+/g, " ")).join("; ") || v.raw.slice(0, 200)}`,
       );
       if (!v.phase2 || !named) deviation(`${title}: the node's refusal is not a script failure of ${expectScript.slice(0, 16)}…`);
       return { phase2: v.phase2, failingScripts: v.failingScripts };
@@ -341,7 +340,7 @@ export async function runScenario(
       beat.cost = txCost(signedFinal);
       beat.tx = final.txHash;
       beat.explorer = net.explorer(final.txHash);
-      out(`  ${bold("settled")}   ${green("✓")} ${txLine(final.txHash)}`);
+      out(`  ${bold(net.kind === "preprod-eval" ? "applied" : "settled")}${net.kind === "preprod-eval" ? "   " : "   "}${green("✓")} ${txLine(final.txHash)}`);
     } else if (v.verdict === "flag" && node.length > 0) {
       out(`  ${dim("→ the agent does not submit a flagged candidate (critic gate); the raw transaction goes to the node anyway:")}`);
       beat.ledger = await submitExpectingRefusal(id, signed, d.wallet.ruleHash);
@@ -502,7 +501,7 @@ export async function runScenario(
     // 8. After the delay: the guardian cannot apply; the owner does; INV-1044 stays refused.
     out("");
     out(dim(`  … waiting for the apply delay (${d.s2.params.applyDelay / 1000} s) to pass on chain`));
-    while ((await net.now()) < applyAfter) await new Promise((r) => setTimeout(r, net.kind === "preprod" ? 10_000 : 1500));
+    while ((await net.now()) < applyAfter) await new Promise((r) => setTimeout(r, net.kind === "devnet" ? 1500 : 10_000));
     await governanceRefused(8, net.guardian, "the guardian applies its own proposal", async () =>
       applyPolicy({
         provider: net.provider,
@@ -545,8 +544,8 @@ export async function runScenario(
   const expect5 = 5n * ADA > effectiveCap ? { verdict: "flag" as const, first: "OverCap" as const } : { verdict: "ok" as const };
   await payInvoice(9, "INV-1046", expect5);
 
-  // 10. Devnet only (the preprod mandate stays live for judging): the guardian freezes it.
-  if (net.kind === "devnet" && tightening && opts.freeze !== false) {
+  // 10. Not on preprod (the preprod mandate stays live, 30 days): the guardian freezes it.
+  if (net.kind !== "preprod" && tightening && opts.freeze !== false) {
     const t = await net.now();
     const frozen = await proposeAs(net.guardian, { ...tightened, expiresAt: BigInt(t) })();
     await governanceTx(10, "freeze", net.guardian, "the guardian freezes the mandate (expires_at = now, binds at once)", frozen.built);

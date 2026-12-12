@@ -35,7 +35,8 @@ preprod-check: _install
     npx tsx src/preprod-check.ts
 
 # The agent demo (see off-chain/src/demo/main.ts): `just demo`, `just demo --cap 15`,
-# `just demo --preprod`. Devnet by default; starts a throwaway devnet if none runs.
+# `just demo --preprod`, `just demo --preprod-eval` (preprod's evaluator, no tADA,
+# nothing submitted). Devnet by default; starts a throwaway devnet if none runs.
 demo *ARGS: _install
     @sh scripts/demo.sh {{ARGS}}
 
