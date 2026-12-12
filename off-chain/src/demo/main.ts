@@ -421,6 +421,8 @@ async function main() {
     out(`devnet ${indexer}: funding fresh demo keys and deploying …`);
     net = await devnet(indexer, (process.env.YACI_ADMIN_URL ?? "http://localhost:10000").trim());
     d = await deploy(net, (l) => out(`  deploy · ${l}`));
+    // Local only (gitignored): lets `just frontend` read this devnet's live state while it runs.
+    saveDeployment(join(offChain, ".demo/devnet-deployment.json"), d.record);
   }
   const log = await runScenario(net, d, { guardianCap, out });
   const logPath = network === "preprod" ? join(repo, "docs/preprod-demo-log.json") : join(offChain, `.demo/${network}-demo-log.json`);
@@ -437,7 +439,19 @@ async function main() {
     // Committed: no transaction hash in it (none exists on chain), only what preprod's evaluator said.
     const doc = join(repo, "docs/PREPROD-EVALUATION.md");
     writeFileSync(doc, await preprodEvaluationMarkdown(log, d, net.provider as unknown as EvaluationLedger, evalStart!));
-    out(`wrote docs/PREPROD-EVALUATION.md`);
+    // The same run for the dashboard, minus the evaluation ledger's transaction ids (they exist on no chain).
+    const committed: DemoLog = { ...log, beats: log.beats.map(({ tx: _tx, explorer: _explorer, ...beat }) =>
+        ({
+        ...beat,
+        ...(beat.note ? { note: beat.note.replace(/\([0-9a-f]{16}…\)/g, "(in the evaluation ledger)") } : {}),
+        ...(beat.ledger
+          ? { ledger: { ...beat.ledger, failingScripts: beat.ledger.failingScripts.map((s) => s.replace(/\b[0-9a-f]{64}\b/g, "(evaluation-ledger tx)")) } }
+          : {}),
+      }),
+      ),
+    };
+    writeFileSync(join(repo, "docs/preprod-eval-demo-log.json"), `${JSON.stringify(committed, null, 2)}\n`);
+    out(`wrote docs/PREPROD-EVALUATION.md and docs/preprod-eval-demo-log.json`);
   }
   out(`log: ${logPath.replace(`${repo}/`, "")} · ${rejections.replace(`${repo}/`, "")} · guardian cap ${ada(guardianCap)}`);
   if (!log.ok) process.exit(1);

@@ -118,10 +118,24 @@ export type DemoLog = {
   };
   /** Per-transaction execution-unit limits, read from the network's protocol parameters at run time. */
   limits?: { maxTxExMem: number; maxTxExSteps: number; epoch: number };
+  /** The mandate as read from the chain before the first step and after the last (wallet balance + decoded Settings). */
+  snapshots?: { start: ChainSnapshot; end: ChainSnapshot };
   beats: Beat[];
   agreement: { checked: number; agreed: number };
   deviations: string[];
   ok: boolean;
+};
+
+/** A decoded Mandate policy, JSON-safe (lovelace and POSIX ms as strings). */
+export type PolicySnapshot = { capLovelace: string; recipientKeyHashes: string[]; expiresAt: string };
+
+/** One chain read: the wallet UTxO's lovelace and the Mandate Settings datum (`current`, pending `next`). */
+export type ChainSnapshot = {
+  at: string;
+  walletLovelace: string;
+  current: PolicySnapshot;
+  next: PolicySnapshot | null;
+  nextApply: number | null;
 };
 
 type Out = (line: string) => void;
@@ -201,6 +215,22 @@ export async function runScenario(
   };
 
   const s2View = async () => decodeMandateSettings((await requireSettings(net.provider, d.s2)).output.plutusData!);
+  const snapshot = async (): Promise<ChainSnapshot> => {
+    const v = await s2View();
+    const policy = (p: typeof v.current): PolicySnapshot => ({
+      capLovelace: p.maxLovelacePerPayment.toString(),
+      recipientKeyHashes: p.recipientKeyHashes,
+      expiresAt: p.expiresAt.toString(),
+    });
+    return {
+      at: new Date(await net.now()).toISOString(),
+      walletLovelace: lovelaceOf(await requireWalletUtxo(net.provider, d.wallet)).toString(),
+      current: policy(v.current),
+      next: v.next ? policy(v.next) : null,
+      nextApply: v.nextApply,
+    };
+  };
+  const chainStart = await snapshot();
 
   /** Report the node's evaluation of a signed tx. `labels` names the scripts by purpose. */
   const showNode = (node: NodeScriptFailure[], labels: Record<string, string>) => {
@@ -562,6 +592,7 @@ export async function runScenario(
     await payInvoice(10, "INV-1046", { verdict: "flag", first: "Expired" });
   }
 
+  log.snapshots = { start: chainStart, end: await snapshot() };
   log.finishedAt = new Date().toISOString();
   log.wallClockSeconds = Math.round((Date.now() - t0) / 100) / 10;
   log.ok = log.deviations.length === 0 && log.agreement.agreed === log.agreement.checked;
