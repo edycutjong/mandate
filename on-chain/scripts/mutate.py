@@ -8,9 +8,11 @@ KILLED when at least one test fails, SURVIVED when every test still passes
 mutant, not evidence either way).
 
 Run from on-chain/:  python3 scripts/mutate.py   (or `just mutate`)
+Only some mutants:   python3 scripts/mutate.py --only 46,47,48
 """
 
 import json
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -154,7 +156,17 @@ def apply(path: Path, original: str, replacement: str, occurrence: int) -> str:
     return text
 
 
+def _terminate(signum, _frame):
+    # Turn SIGTERM into an exception so the `finally` below restores the
+    # mutated file instead of leaving a mutant in the source tree.
+    raise SystemExit(128 + signum)
+
+
 def main() -> int:
+    signal.signal(signal.SIGTERM, _terminate)
+    only = None
+    if len(sys.argv) == 3 and sys.argv[1] == "--only":
+        only = {int(n) for n in sys.argv[2].split(",")}
     status, failed, total = run_check()
     if status != "SURVIVED":
         print(f"baseline must be green first (status {status}, {failed} failing)")
@@ -168,6 +180,8 @@ def main() -> int:
     print("|---|---|---|---|---|")
     results = []
     for n, (inv, what, file, original, replacement, occurrence) in enumerate(MUTANTS, 1):
+        if only is not None and n not in only:
+            continue
         path = Path(file)
         saved = apply(path, original, replacement, occurrence)
         try:

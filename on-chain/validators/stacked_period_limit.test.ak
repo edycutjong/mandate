@@ -30,7 +30,7 @@ use mandate_rule.{OverCap, UnapprovedOutflow, Violation, first_violation}
 use settings_bound_limit
 
 const period_hash: ScriptHash =
-  #"44444444444444444444444444444444444444444444444444444444"
+  #"5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
 
 const day = 86_400_000
 
@@ -171,32 +171,23 @@ test stacked_small_payment_over_the_daily_budget_refused() {
   balanced(tx, 0) && mandate_violation(tx) == None && !period_ok(tx)
 }
 
-test stacked_fail_small_payment_over_the_daily_budget() fail {
-  let p = period_of(now)
-  period_ok(
-    stacked_payment(
-      merchant(),
-      12 * ada,
-      now,
-      state(p, 20 * ada),
-      state(p, 32 * ada),
-    ),
-  )
-}
-
 // The agent cannot launder the budget by writing a lower `acc_spend` into the
 // continuation: the period script recomputes it from the wallet's net outflow.
-test stacked_understated_accumulator_refused() {
+// Isolated: 10 + 12 = 22 ADA is within the 30 ADA budget, so only the written
+// accumulator (0 instead of 22) is wrong; the honest twin passes.
+fn accumulator_written(written: Int) -> Transaction {
   let p = period_of(now)
-  let tx =
-    stacked_payment(
-      merchant(),
-      12 * ada,
-      now,
-      state(p, 20 * ada),
-      state(p, 0),
-    )
+  stacked_payment(merchant(), 12 * ada, now, state(p, 10 * ada), state(p, written))
+}
+
+test stacked_understated_accumulator_refused() {
+  let tx = accumulator_written(0)
   balanced(tx, 0) && mandate_violation(tx) == None && !period_ok(tx)
+}
+
+test stacked_pass_honest_accumulator() {
+  let tx = accumulator_written(22 * ada)
+  balanced(tx, 0) && mandate_ok(tx) && period_ok(tx)
 }
 
 // A new day rolls the period over: the budget is available again.
@@ -216,7 +207,7 @@ test stacked_pass_next_period_resets_the_budget() {
 
 // --------------- Mandate binds what the period limit cannot see
 
-// Within the daily budget but over the governed per-payment cap.
+// Within the 30 ADA daily budget but over the governed 25 ADA per-payment cap.
 test stacked_over_cap_within_budget_refused_by_mandate() {
   let tx =
     stacked_payment(
@@ -226,17 +217,20 @@ test stacked_over_cap_within_budget_refused_by_mandate() {
       state(0, 0),
       state(period_of(now), 26 * ada),
     )
-  // With a looser budget the period limit approves; Mandate still refuses.
-  let loose_budget_ok =
-    validate_withdraw(
-      tx,
-      Script(wallet_hash),
-      wallet_token,
-      period_hash,
-      day,
-      100 * ada,
-    )
-  balanced(tx, 0) && loose_budget_ok && mandate_violation(tx) == Some(OverCap)
+  // 26 ADA is within the 30 ADA daily budget: the period limit approves.
+  balanced(tx, 0) && period_ok(tx) && mandate_violation(tx) == Some(OverCap)
+}
+
+test stacked_fail_over_cap_within_budget() fail {
+  mandate_ok(
+    stacked_payment(
+      merchant(),
+      26 * ada,
+      now,
+      state(0, 0),
+      state(period_of(now), 26 * ada),
+    ),
+  )
 }
 
 // Within the budget and the cap, but to a payee the mandate does not list:
