@@ -32,7 +32,7 @@
       for (const e of entries) {
         if (e.isIntersecting) {
           io.unobserve(e.target);
-          land(e.target, i++ * 350);
+          land(e.target, Math.min(i++, 3) * 260);
         } else if (e.boundingClientRect.bottom < 0) {
           // scrolled past before it was seen: show it without the animation
           io.unobserve(e.target);
@@ -41,6 +41,19 @@
       }
     }, { threshold: 0.35 });
     stamps.forEach((s) => io.observe(s));
+    // A jump (End key, scrollbar drag) can carry a stamp from below the viewport to above it
+    // without any threshold crossing, so the observer never fires: show those directly.
+    let queued = false;
+    const sweep = () => {
+      queued = false;
+      for (const s of stamps) {
+        if (!s.classList.contains("is-landed") && s.getBoundingClientRect().bottom < 0) {
+          io.unobserve(s);
+          s.classList.add("is-landed");
+        }
+      }
+    };
+    addEventListener("scroll", () => { if (!queued) { queued = true; requestAnimationFrame(sweep); } }, { passive: true });
   };
 
   // ── copy buttons
