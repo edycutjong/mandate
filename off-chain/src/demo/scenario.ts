@@ -500,7 +500,7 @@ export async function runScenario(
 
     // 8. After the delay: the guardian cannot apply; the owner does; INV-1044 stays refused.
     out("");
-    out(dim(`  … waiting for the apply delay (${d.s2.params.applyDelay / 1000} s) to pass on chain`));
+    out(dim(`  … waiting for the apply delay (${d.s2.params.applyDelay / 1000} s) to pass on ${net.kind === "preprod-eval" ? "preprod's clock" : "chain"}`));
     while ((await net.now()) < applyAfter) await new Promise((r) => setTimeout(r, net.kind === "devnet" ? 1500 : 10_000));
     await governanceRefused(8, net.guardian, "the guardian applies its own proposal", async () =>
       applyPolicy({
