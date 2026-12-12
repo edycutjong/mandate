@@ -86,7 +86,11 @@ function jsonToData(j: PlutusJson): Data {
   throw new Error(`unsupported datum node ${JSON.stringify(j)}`);
 }
 
-/** Decoded view of a Mandate policy (recipients as payment key hashes). */
+/**
+ * Decoded DISPLAY view of a Mandate policy: recipients as payment key hashes.
+ * Never an authorization input: the chain (and the Critic's `parsePolicy`)
+ * compares FULL addresses, stake credential included.
+ */
 export type MandateSettingsView = {
   maxLovelacePerPayment: bigint;
   recipientKeyHashes: string[];
@@ -107,7 +111,11 @@ function decodePolicy(value: PlutusJson | undefined): MandateSettingsView {
   }
   return {
     maxLovelacePerPayment: BigInt(cap.int),
-    recipientKeyHashes: allowed.list.map((a) => a.fields?.[0]?.fields?.[0]?.bytes ?? "?"),
+    recipientKeyHashes: allowed.list.map((a, i) => {
+      const hash = a.fields?.[0]?.fields?.[0]?.bytes;
+      if (hash === undefined) throw new Error(`allowed recipient ${i} is not an Address`);
+      return hash;
+    }),
     expiresAt: BigInt(expires.int),
   };
 }

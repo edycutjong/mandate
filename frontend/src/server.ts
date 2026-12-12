@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { extname, join, normalize, sep } from "node:path";
 import { renderMain, renderPage } from "./render.js";
 import { configFromEnv, defaultNetwork, loadView, NETWORKS, type NetworkKey, parseEnv, REPO, type View } from "./state.js";
 
@@ -56,7 +56,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith("/static/")) {
       const rel = normalize(url.pathname.slice("/static/".length));
       const file = join(PUBLIC, rel);
-      if (!file.startsWith(PUBLIC) || !existsSync(file) || !TYPES[extname(file)]) return send(res, 404, "text/plain", "not found");
+      if (!file.startsWith(PUBLIC + sep) || !existsSync(file) || !TYPES[extname(file)]) return send(res, 404, "text/plain", "not found");
       return send(res, 200, TYPES[extname(file)]!, readFileSync(file), { "cache-control": "no-cache" });
     }
     const q = url.searchParams.get("net");

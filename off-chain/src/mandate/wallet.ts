@@ -207,6 +207,39 @@ export async function requireWalletUtxo(provider: Provider, w: MandateWallet): P
   return utxo;
 }
 
+/**
+ * Why the wallet on chain is not the wallet `w` describes, or null when it is:
+ * the same `spenders` and `depositors` script hashes, and the stateless marker
+ * `0` for the rule and the deposit guard. A script hash check alone cannot see
+ * this: the wallet's hash does not depend on its datum, which holds the whole
+ * permission set.
+ */
+export function walletDatumMismatch(w: MandateWallet, walletUtxo: UTxO): string | null {
+  const raw = walletUtxo.output.plutusData;
+  if (!raw) return "the wallet UTxO has no inline datum";
+  type Entry = { k: { bytes: string }; v: { int?: number | bigint } };
+  const datum = deserializeDatum(raw) as { fields?: { map?: Entry[] }[] };
+  const [spenders, depositors] = [datum.fields?.[0]?.map, datum.fields?.[1]?.map];
+  if (!spenders || !depositors) return "the wallet datum is not a WalletDatum";
+  const keys = (m: { k: { bytes: string } }[] | { scriptHash: string }[]) =>
+    m.map((e) => ("scriptHash" in e ? e.scriptHash : e.k.bytes)).sort().join(",");
+  if (keys(spenders) !== keys(w.datum.spenders)) return `spenders on chain {${keys(spenders)}}, expected {${keys(w.datum.spenders)}}`;
+  if (keys(depositors) !== keys(w.datum.depositors)) return `depositors on chain {${keys(depositors)}}, expected {${keys(w.datum.depositors)}}`;
+  const stateless = [w.ruleHash, ...(w.depositGuardHash ? [w.depositGuardHash] : [])];
+  for (const e of [...spenders, ...depositors]) {
+    if (stateless.includes(e.k.bytes) && (e.v.int === undefined || BigInt(e.v.int) !== 0n)) return `script ${e.k.bytes} does not hold the stateless marker 0`;
+  }
+  return null;
+}
+
+/** The wallet UTxO, after checking that its datum is the permission set `w` describes. */
+export async function requireDeployedWallet(provider: Provider, w: MandateWallet): Promise<UTxO> {
+  const utxo = await requireWalletUtxo(provider, w);
+  const mismatch = walletDatumMismatch(w, utxo);
+  if (mismatch) throw new Error(`wallet ${w.address}: ${mismatch}`);
+  return utxo;
+}
+
 /** Lovelace held by a UTxO. */
 export function lovelaceOf(utxo: UTxO): bigint {
   return BigInt(utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");

@@ -18,6 +18,7 @@ import {
   type MandateWallet,
   mintMandateWallet,
   registerTightenGuard,
+  requireDeployedWallet,
   type SettingsInstance,
   settingsInstance,
   type TightenGuard,
@@ -44,7 +45,7 @@ export type Deployment = {
   walletConfig: { params: SettingsParams; policyId: string; address: string };
   mandateSettings: { params: SettingsParams; policyId: string; address: string };
   guard: { hash: string; guardianKeyHash: string; ownerKeyHash: string };
-  wallet: { params: WalletParams; hash: string; address: string; tokenName: string; ruleHash: string; depositGuard?: boolean };
+  wallet: { params: WalletParams; hash: string; address: string; tokenName: string; ruleHash: string; depositGuard: boolean };
   initialPolicy: { maxLovelacePerPayment: string; allowedRecipients: string[]; expiresAt: string };
   steps: DeployStep[];
 };
@@ -62,8 +63,11 @@ export type Deployed = {
 export function rebuild(record: Deployment): Deployed {
   const s1 = settingsInstance(record.walletConfig.params, false, 0);
   const s2 = settingsInstance(record.mandateSettings.params, true, 0);
-  // A record without the field predates the deposit guard.
-  const wallet = walletFromParams(record.wallet.params, s2.policyId, 0, undefined, record.wallet.depositGuard ?? false);
+  // Never default this: a guess would rebuild a wallet that is not the deployed one.
+  if (typeof record.wallet.depositGuard !== "boolean") {
+    throw new Error("deployment record has no wallet.depositGuard (it predates the deposit guard): redeploy");
+  }
+  const wallet = walletFromParams(record.wallet.params, s2.policyId, 0, undefined, record.wallet.depositGuard);
   const guard = tightenGuard({ guardianKeyHash: record.guard.guardianKeyHash, ownerKeyHash: record.guard.ownerKeyHash });
   // The rebuilt scripts must be the deployed ones, byte for byte.
   const checks: [string, string, string][] = [
@@ -224,7 +228,10 @@ export async function deploy(net: DemoNet, log: Log): Promise<Deployed> {
     },
     steps,
   };
-  return rebuild(record);
+  const deployed = rebuild(record);
+  // The rebuilt wallet must be the one on chain, permission set included.
+  await requireDeployedWallet(net.provider, deployed.wallet);
+  return deployed;
 }
 
 /** `docs/DEPLOYMENTS.md` from a preprod deployment record. */

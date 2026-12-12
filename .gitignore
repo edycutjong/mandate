@@ -31,6 +31,7 @@ blueprint/plutus.json
 # Yaci DevKit runtime files
 devnet/.yaci-devnet.log
 devnet/logs/
+logs/
 devnet/yaci-cli.history
 
 # Local e2e run record (off-chain/.e2e/last-run.json)

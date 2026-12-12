@@ -23,6 +23,7 @@ import {
   proposePolicy,
   requireSettings,
   requireWalletUtxo,
+  requireDeployedWallet,
 } from "../mandate/index.js";
 import { koiosTip, roleAddress } from "../preprod.js";
 import { ada } from "../agent/critic.js";
@@ -114,6 +115,8 @@ async function preprodDeployment(net: DemoNet): Promise<Deployed> {
         process.exit(3);
       }
     }
+    // Hashes match (rebuild); now the wallet's datum on chain must be the permission set the record describes.
+    await requireDeployedWallet(net.provider, existing.wallet);
     out(`using the preprod deployment recorded ${existing.record.deployedAt} (off-chain/deployments/preprod.json)`);
     return existing;
   }
