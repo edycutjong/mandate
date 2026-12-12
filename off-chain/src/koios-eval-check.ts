@@ -2,8 +2,8 @@
 // evaluator (Ogmios `evaluateTransaction`, reached through Koios keyless)
 // run the Mandate rule and hand back its trace? Needs no tADA and submits
 // nothing: the one input is passed to Ogmios as `additionalUtxo`, an output it
-// treats as unspent for this evaluation only. Preprod's own protocol
-// parameters and Plutus V3 cost model are used.
+// treats as unspent for this evaluation only. The build and the evaluation
+// use preprod's live protocol parameters and Plutus V3 cost model.
 //
 // The transaction invokes `settings_bound_limit` (withdraw-0, script inline)
 // with no Smart Wallet in it, so the rule script must refuse it. The first
@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { MeshTxBuilder, resolveScriptHash, serializeRewardAddress } from "@meshsdk/core";
 import { koiosEvaluate, type OgmiosUtxo } from "./demo/net.js";
 import { mandateRuleScript, paymentKeyHash } from "./mandate/index.js";
-import { koiosTip, roleAddress } from "./preprod.js";
+import { createPreprodProvider, koiosTip, roleAddress } from "./preprod.js";
 
 // A testnet key address to pay the fee from. The agent's address when its
 // key file exists; it never has to be funded for this check.
@@ -47,7 +47,10 @@ const input: OgmiosUtxo = {
 };
 const amount = [{ unit: "lovelace", quantity: String(input.value.ada.lovelace) }];
 
-const tx = await new MeshTxBuilder()
+// Preprod's live protocol parameters (fee, sizes, cost models) for the build;
+// Ogmios evaluates with the network's own parameters regardless.
+const params = await createPreprodProvider().provider.fetchProtocolParameters();
+const tx = await new MeshTxBuilder({ params })
   .txIn(input.transaction.id, input.index, amount, payer)
   .withdrawalPlutusScriptV3()
   .withdrawal(rewardAddress, "0")
