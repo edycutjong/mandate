@@ -1,0 +1,6 @@
+# Public on-chain values in the preprod deployment record, not secrets:
+# guardian/owner public-key hashes (visible in every tx they sign) and the wallet NFT asset name.
+c1045215938496f0bfad7dd2adc3e3f0c9074d9b:off-chain/deployments/preprod.json:generic-api-key:53
+c1045215938496f0bfad7dd2adc3e3f0c9074d9b:off-chain/deployments/preprod.json:generic-api-key:54
+c1045215938496f0bfad7dd2adc3e3f0c9074d9b:off-chain/deployments/preprod.json:generic-api-key:64
+c1045215938496f0bfad7dd2adc3e3f0c9074d9b:off-chain/deployments/preprod.json:generic-api-key:72
