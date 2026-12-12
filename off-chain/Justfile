@@ -49,7 +49,7 @@ koios-eval-check: _install
 deploy-preprod: _install
     @npm run --silent bundle-blueprint >/dev/null && npx tsx src/demo/main.ts --preprod --deploy-only
 
-# The agent evals: the Critic's 21 offline cases (no devnet needed).
+# The agent evals: the Critic's 23 offline tests (no devnet needed).
 eval-agents: _install
     @npx vitest run src/agent/eval.test.ts
 

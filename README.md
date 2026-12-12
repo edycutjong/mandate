@@ -53,7 +53,7 @@ Invariants (full statements in [`spec/mandate.md`](spec/mandate.md), every one p
 | I10 | `tighten_guard`: the guardian can only tighten | `reason_guardian_raises_cap`, `reason_guardian_adds_recipient` |
 | I11 | Ratchet: a pending tightening binds now, a pending loosening is ignored until applied | `reason_pending_tighter_cap_binds_now`, `reason_pending_looser_cap_ignored` |
 
-Attack classes A1 to A11 each have a negative test that asserts the failing script, and the rule's own violation message where it has one, and the vulnerability classes are listed in [`docs/INVARIANTS.md`](docs/INVARIANTS.md#vulnerability-classes). Mutation test: 48 of 48 mutants, each weakening one invariant, are killed ([`docs/INVARIANTS.md`](docs/INVARIANTS.md#mutation-test)).
+Attack classes A1 to A11 each have a negative test that asserts the failing script, and the rule's own violation message where it has one, and the vulnerability classes are listed in [`docs/INVARIANTS.md`](docs/INVARIANTS.md#vulnerability-classes). Mutation test: 49 of 49 mutants, each weakening one invariant, are killed ([`docs/INVARIANTS.md`](docs/INVARIANTS.md#mutation-test)).
 
 ## Run it
 

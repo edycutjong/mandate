@@ -109,7 +109,7 @@ cases the invariant suite above did not already name; `SBL` is
 | Resource exhaustion: unbounded datum | an oversized allow-list makes every spend too expensive | I2 bounds the allow-list to 8 and fails closed above it; 8 entries cost about 7 % of preprod's per-tx memory (below) | SBL:974 `reason_allowlist_over_8`, SBL:984 `pass_allowlist_8_entries` |
 | Resource exhaustion: unbounded inputs | many inputs or outputs | each fold is linear in the transaction, whose size the ledger caps (16,384 bytes); the agent builds and pays for its own transaction | none (bounded by the ledger) |
 | Resource exhaustion: cheap spam, UTxO contention | someone spends the wallet UTxO or the Settings UTxO first, again and again | liveness only, see the notes below: the wallet UTxO can be consumed by any ADA deposit (each costs the spammer a fee and at least min-ADA added to the wallet); the Settings UTxO only by its own governance keys | none (liveness) |
-| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | each check that a mutant in the table below removes or weakens has a test that fails without it (49 mutants: 37 for the rule's checks I1-I8, I11 and its failure path, 11 for `tighten_guard`; 46-48 were added with these tests); this covers the listed checks, not every expression | mutation test below |
+| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | each check that a mutant in the table below removes or weakens has a test that fails without it (49 mutants: 37 for the rule's checks I1-I8, I11 and its failure path, 12 for `tighten_guard`; 47-49 were added with these tests); this covers the listed checks, not every expression | mutation test below |
 | Evaluation and grinding: hash grinding on ordering | the submitter orders inputs (tx ids) so a check sees the wrong UTxO | no check depends on input or reference-input order or index: a look-alike Settings at the real Settings address, with a loose policy and listed first, is skipped; reordered inputs and outputs give the same verdict | VC:150 `reason_none_lookalike_listed_before_real_settings`, VC:154 `reason_loose_lookalike_first_does_not_admit_attacker`, VC:161 `reason_loose_lookalike_first_does_not_relax_cap`, VC:165 `fail_loose_lookalike_first_attacker`, VC:179 `reason_none_reordered_inputs_outputs`, VC:183 `reason_reordered_over_cap` |
 
 **Why the deposit guard (measured).** The library's `Deposit` runs every
@@ -313,7 +313,7 @@ the same run (the guardian's propose, the owner's apply after the delay).
   paying the last one, Settings with nothing pending): 1,254,190 mem /
   431,481,011 cpu as reported by `aiken check`, which includes building the
   test fixture, so an upper bound. The per-transaction limit on preprod is
-  17,500,000 mem / 10,000,000,000 cpu (Koios `epoch_params`, epoch 330:
+  17,500,000 mem / 10,000,000,000 cpu (Koios `epoch_params`, epoch 331:
   `max_tx_ex_mem`, `max_tx_ex_steps`): about 7 % of mem and 4 % of cpu, so the
   bound of 8 stays.
 - Transaction sizes, from the preprod-evaluation run
