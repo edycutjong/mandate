@@ -7,6 +7,7 @@ import {
   applyParamsToScript,
   type BuiltTx,
   deserializeAddress,
+  deserializeDatum,
   type NetworkInput,
   type PlutusScript,
   resolveScriptHash,
@@ -17,10 +18,12 @@ import {
 } from "@meshsdk/core";
 import {
   credentialToData,
+  lovelaceSpendingPeriodLimitScript,
   nftNameFromRef,
   SETTINGS_TOKEN_NAME,
   smartWalletScript,
   smartWalletScriptAddress,
+  spendingPeriodStateToData,
   type WalletDatum,
   walletDepositParts,
   walletMintParts,
@@ -58,6 +61,14 @@ export function mandateRuleScript(p: {
   };
 }
 
+/**
+ * Optional second spender: the library's stock, stateful
+ * `lovelace_spending_period_limit` (at most `maxSpend` lovelace per fixed
+ * `interval` ms period). Both spenders must approve every spend: Mandate
+ * bounds each payment, the period limit bounds their sum.
+ */
+export type PeriodLimit = { interval: number; maxSpend: number };
+
 export type MandateWallet = {
   params: WalletParams;
   script: PlutusScript;
@@ -66,7 +77,9 @@ export type MandateWallet = {
   tokenName: string;
   rule: PlutusScript;
   ruleHash: string;
+  /** The wallet datum as minted (`spenders` = the rule, then the period limit if any). */
   datum: WalletDatum;
+  period?: PeriodLimit & { script: PlutusScript; hash: string };
 };
 
 /**
@@ -81,6 +94,7 @@ export async function mintMandateWallet(o: {
   ownerKeyHash: string;
   walletConfig: SettingsInstance;
   mandateSettings: SettingsInstance;
+  periodLimit?: PeriodLimit;
 }): Promise<{ built: BuiltTx; wallet: MandateWallet }> {
   const builder = new TxBuilder({ network: o.network, provider: o.provider });
   const { utxos } = await builder.readPayer(o.owner);
@@ -95,7 +109,7 @@ export async function mintMandateWallet(o: {
     walletTokenName: tokenName,
     admin: { kind: "key", hash: o.ownerKeyHash },
   };
-  const wallet = walletFromParams(params, o.mandateSettings.policyId, o.networkId);
+  const wallet = walletFromParams(params, o.mandateSettings.policyId, o.networkId, o.periodLimit);
   const { script, rule, datum } = wallet;
   const parts = walletMintParts({
     script,
@@ -103,7 +117,7 @@ export async function mintMandateWallet(o: {
     seedUtxo: toMeshUtxo(seed),
     datum,
     admin: params.admin,
-    registerScripts: [rule],
+    registerScripts: wallet.period ? [rule, wallet.period.script] : [rule],
     networkId: o.networkId,
   });
   return { built: await builder.build(parts, { payer: o.owner }), wallet };
@@ -114,7 +128,12 @@ export async function mintMandateWallet(o: {
  * record): the Smart Wallet script, our rule bound to it and to the Mandate
  * Settings policy, and the wallet datum naming the rule as the only spender.
  */
-export function walletFromParams(params: WalletParams, mandateSettingsPolicy: string, networkId: 0 | 1): MandateWallet {
+export function walletFromParams(
+  params: WalletParams,
+  mandateSettingsPolicy: string,
+  networkId: 0 | 1,
+  periodLimit?: PeriodLimit,
+): MandateWallet {
   const script = smartWalletScript(params);
   const hash = resolveScriptHash(script.code, script.version);
   const rule = mandateRuleScript({
@@ -124,6 +143,16 @@ export function walletFromParams(params: WalletParams, mandateSettingsPolicy: st
     settingsTokenName: SETTINGS_TOKEN_NAME,
   });
   const ruleHash = resolveScriptHash(rule.code, rule.version);
+  const period = periodLimit && (() => {
+    const periodScript = lovelaceSpendingPeriodLimitScript({
+      wallet: { kind: "script", hash },
+      walletTokenName: params.walletTokenName,
+      ...periodLimit,
+    });
+    return { ...periodLimit, script: periodScript, hash: resolveScriptHash(periodScript.code, periodScript.version) };
+  })();
+  const spenders: WalletDatum["spenders"] = [{ scriptHash: ruleHash, data: 0 }];
+  if (period) spenders.push({ scriptHash: period.hash, data: spendingPeriodStateToData({ period: 0, accSpend: 0 }) });
   return {
     params,
     script,
@@ -132,7 +161,8 @@ export function walletFromParams(params: WalletParams, mandateSettingsPolicy: st
     tokenName: params.walletTokenName,
     rule,
     ruleHash,
-    datum: { spenders: [{ scriptHash: ruleHash, data: 0 }], depositors: [] },
+    datum: { spenders, depositors: [] },
+    ...(period ? { period } : {}),
   };
 }
 
@@ -164,11 +194,51 @@ export async function depositToWallet(o: {
   lovelace: bigint;
 }): Promise<BuiltTx> {
   const builder = new TxBuilder({ network: o.network, provider: o.provider });
+  const walletUtxo = await requireWalletUtxo(o.provider, o.wallet);
   const parts = walletDepositParts({
     script: o.wallet.script,
-    walletUtxo: await requireWalletUtxo(o.provider, o.wallet),
-    datum: o.wallet.datum,
+    walletUtxo,
+    // A deposit keeps every spender's Data as it is on chain (the period
+    // limit's state may have advanced since the mint).
+    datum: withPeriodState(o.wallet, periodStateOf(o.wallet, walletUtxo)),
     deposit: [{ unit: "lovelace", quantity: o.lovelace.toString() }],
   });
   return builder.build(parts, { payer: o.payer });
+}
+
+/** The period limit's `{period, accSpend}` read from a wallet UTxO's inline datum. */
+export type PeriodState = { period: number; accSpend: number };
+
+export function periodStateOf(w: MandateWallet, walletUtxo: UTxO): PeriodState | undefined {
+  if (!w.period) return undefined;
+  const raw = walletUtxo.output.plutusData;
+  if (!raw) throw new Error("wallet UTxO has no inline datum");
+  // WalletDatum = Constr 0 [spenders: Map<ScriptHash, Data>, depositors: Map].
+  const datum = deserializeDatum(raw) as { fields: { map: { k: { bytes: string }; v: unknown }[] }[] };
+  const entry = datum.fields[0]?.map.find((e) => e.k.bytes === w.period!.hash);
+  if (!entry) throw new Error(`period limit ${w.period.hash} not in the wallet's spenders`);
+  const v = entry.v as { fields: { int: number | bigint }[] };
+  return { period: Number(v.fields[0]!.int), accSpend: Number(v.fields[1]!.int) };
+}
+
+/** The wallet datum with the period limit's Data set to `state` (unchanged datum if no period limit). */
+export function withPeriodState(w: MandateWallet, state: PeriodState | undefined): WalletDatum {
+  if (!w.period || !state) return w.datum;
+  const hash = w.period.hash;
+  return {
+    ...w.datum,
+    spenders: w.datum.spenders.map((s) => (s.scriptHash === hash ? { scriptHash: hash, data: spendingPeriodStateToData(state) } : s)),
+  };
+}
+
+/**
+ * The period limit's state after a spend of `lovelace` whose validity starts at
+ * `validFrom` (the library's rule: periods are fixed `[start, end)` buckets of
+ * `interval` ms; the same period accumulates, a later one restarts).
+ */
+export function nextPeriodState(w: MandateWallet, current: PeriodState, lovelace: bigint, validFrom: number): PeriodState {
+  if (!w.period) throw new Error("wallet has no period limit");
+  const period = (Math.floor(validFrom / w.period.interval) + 1) * w.period.interval;
+  const spent = Number(lovelace);
+  return { period, accSpend: current.period === period ? current.accSpend + spent : spent };
 }

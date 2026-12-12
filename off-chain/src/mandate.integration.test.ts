@@ -48,6 +48,7 @@ import {
   mintMandateWallet,
   PAYMENT_TTL_MS,
   paymentKeyHash,
+  periodStateOf,
   proposePolicy,
   type Rejection,
   referenceScriptParts,
@@ -608,4 +609,62 @@ const s2View = async () =>
     await waitForTx(ctx.provider, await submit(ok, "PASS 8 ADA after the owner lifted the freeze"), ctx.merchant.address);
     log("PASS 8 ADA payment settled after the owner lifted the freeze", ok.txHash);
   }, 180_000);
+
+  it("stacked with the stock period limit: small payments under the cap are bounded in total", async () => {
+    // A third wallet whose `spenders` = { settings_bound_limit, the library's
+    // stock lovelace_spending_period_limit (20 ADA per day) }. Mandate bounds
+    // each payment (10 ADA cap now), the period limit bounds their sum.
+    const common = { provider: ctx.provider, network: ctx.network, networkId: 0 as const };
+    const minted = await mintMandateWallet({
+      ...common,
+      owner: ctx.owner.w,
+      ownerKeyHash: ctx.owner.key,
+      walletConfig: ctx.s1,
+      mandateSettings: ctx.s2,
+      periodLimit: { interval: 86_400_000, maxSpend: 20_000_000 },
+    });
+    const stacked = minted.wallet;
+    await waitForTx(ctx.provider, await submit(minted.built, "mint a stacked wallet (spenders = {settings_bound_limit, lovelace_spending_period_limit 20 ADA/day})"), stacked.address);
+    const dep = await depositToWallet({ ...common, payer: ctx.owner.w, wallet: stacked, lovelace: 60n * ADA });
+    await waitForTx(ctx.provider, await submit(dep, "deposit 60 ADA into the stacked wallet"), stacked.address);
+    log("stacked wallet minted + funded", `rule ${stacked.ruleHash} period ${stacked.period!.hash}`);
+
+    const stackedInput = async (lovelace: bigint) => ({
+      wallet: stacked,
+      walletUtxo: await requireWalletUtxo(ctx.provider, stacked),
+      walletConfigUtxo: await requireSettings(ctx.provider, ctx.s1),
+      mandateSettingsUtxo: await requireSettings(ctx.provider, ctx.s2),
+      agentKeyHash: ctx.agent.key,
+      payTo: ctx.merchant.address,
+      lovelace,
+      ...(await window()),
+    });
+    for (const n of [1, 2]) {
+      const ok = await build(agentPaymentParts(await stackedInput(8n * ADA)));
+      await waitForTx(ctx.provider, await submit(ok, `PASS stacked payment ${n}: 8 ADA (day total ${8 * n} ADA)`), stacked.address);
+    }
+    const state = periodStateOf(stacked, await requireWalletUtxo(ctx.provider, stacked))!;
+    expect(state.accSpend).toBe(16_000_000);
+    log("two 8 ADA stacked payments settled", JSON.stringify(state));
+
+    // A third 8 ADA payment is under Mandate's 10 ADA cap but takes the day to 24 ADA.
+    const r = await rejection("stacked payment 3: 8 ADA (day total 24 > 20 ADA)", async () =>
+      build(agentPaymentParts(await stackedInput(8n * ADA))),
+    );
+    expect(r.failed.every((f) => f.tag === "REWARD")).toBe(true);
+    const v = await ledgerRejects(
+      "stacked payment 3 submitted unevaluated",
+      await build(agentPaymentParts(await stackedInput(8n * ADA)), false),
+      ctx.agent.w,
+    );
+    expect(v.phase2).toBe(true);
+    // Only the period limit fails at the node: Mandate's rule approves the same tx.
+    expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${stacked.period!.hash})`]);
+    expect(v.failingScripts.join()).not.toContain(stacked.ruleHash);
+    // Over Mandate's cap the rule still binds, whatever the period budget says.
+    const over = await rejection("stacked 12 ADA over the 10 ADA cap", async () =>
+      build(agentPaymentParts(await stackedInput(12n * ADA))),
+    );
+    expect(over.scriptLogs).toContain(R.overCap);
+  }, 300_000);
 });

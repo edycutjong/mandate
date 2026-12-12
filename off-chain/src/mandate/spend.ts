@@ -5,7 +5,7 @@
 
 import { type Asset, type PartEntry, referenceInput, type UTxO } from "@meshsdk/core";
 import { walletSpendParts } from "@contracts-library/meshjs";
-import type { MandateWallet } from "./wallet.js";
+import { type MandateWallet, nextPeriodState, periodStateOf, withPeriodState } from "./wallet.js";
 
 /**
  * Validity window of an agent payment, from the latest block. The rule needs a
@@ -45,19 +45,24 @@ export type PaymentInput = {
  * wallet's continuation keeps everything but the payment.
  */
 export function agentPaymentParts(o: PaymentInput & { changeAmount?: Asset[] }): PartEntry[] {
+  // A stacked wallet (Mandate + the stock period limit) also advances the
+  // period limit's state, and keeps the whole validity range inside one period.
+  const current = periodStateOf(o.wallet, o.walletUtxo);
+  const next = current && nextPeriodState(o.wallet, current, o.lovelace, o.validFrom);
+  const validUntil = next ? Math.min(o.validUntil, next.period) : o.validUntil;
   return [
     walletSpendParts({
       script: o.wallet.script,
       walletUtxo: o.walletUtxo,
       settingsUtxo: o.walletConfigUtxo,
-      datum: o.wallet.datum,
+      datum: withPeriodState(o.wallet, next),
       payoutAddress: o.payTo,
       payoutAmount: [{ unit: "lovelace", quantity: o.lovelace.toString() }],
       changeAmount: o.changeAmount ?? subtractLovelace(o.walletUtxo.output.amount, o.lovelace),
       signers: [o.agentKeyHash],
-      spenderScripts: [o.wallet.rule],
+      spenderScripts: o.wallet.period ? [o.wallet.rule, o.wallet.period.script] : [o.wallet.rule],
       validFrom: o.validFrom,
-      validUntil: o.validUntil,
+      validUntil,
     }),
     o.mandateSettingsUtxo ? referenceInput({ utxo: o.mandateSettingsUtxo }) : false,
   ];
