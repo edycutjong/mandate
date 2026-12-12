@@ -2,7 +2,7 @@
 
 import { serializeData } from "@meshsdk/core";
 import { settingsDatumToData } from "@contracts-library/meshjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hasBundledBlueprint } from "./chain.js";
 import { tightenGuard } from "./guard.js";
 import {
@@ -11,7 +11,8 @@ import {
   type MandatePolicy,
   settingsDatumOf,
 } from "./settings.js";
-import { explainRejection, ledgerVerdict, nodeEvaluation, subtractLovelace } from "./spend.js";
+import { koiosEvaluate } from "../demo/net.js";
+import { explainRejection, isLegacyEvaluationPass, ledgerVerdict, nodeEvaluation, subtractLovelace } from "./spend.js";
 import { mandateRuleScript, paymentKeyHash, walletFromParams } from "./wallet.js";
 
 // Two preprod role addresses of this project (public data).
@@ -184,5 +185,62 @@ describe("rejection parsing", () => {
     expect(open.datum.depositors).toEqual([]);
     expect(open.hash).toBe(guarded.hash);
     expect(open.ruleHash).toBe(guarded.ruleHash);
+  });
+});
+
+describe("an evaluator answer is a pass only when it looks like one", () => {
+  const legacy = (result: unknown) => ({
+    evaluateTx: async () => {
+      throw JSON.stringify({ type: "jsonwsp/response", result });
+    },
+  });
+
+  it("Ogmios v5 (Yaci): budgets per script are a pass; any other EvaluationResult is not", async () => {
+    expect(await nodeEvaluation(legacy({ EvaluationResult: { "spend:0": { memory: 1700, steps: 476468 } } }), "84a4")).toEqual([]);
+    expect(isLegacyEvaluationPass({ EvaluationResult: { "withdrawal:0": { memory: 1, steps: 2 } } })).toBe(true);
+    for (const shape of [
+      { EvaluationResult: {} },
+      { EvaluationResult: { "spend:0": { error: "script failed" } } },
+      { EvaluationResult: { "spend:0": { memory: 1, steps: 2 } }, EvaluationFailure: { ScriptFailures: {} } },
+      { EvaluationResult: [] },
+      { EvaluationResult: "ok" },
+    ]) {
+      expect(isLegacyEvaluationPass(shape)).toBe(false);
+      await expect(nodeEvaluation(legacy(shape), "84a4")).rejects.toBeDefined();
+    }
+  });
+
+  it("Ogmios v6 (Koios): a result list is a pass, a 3010 error lists the failures, anything else throws", async () => {
+    const answer = (body: unknown, status = 200) =>
+      vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+    try {
+      vi.stubGlobal("fetch", answer({ jsonrpc: "2.0", method: "evaluateTransaction", result: [{ validator: { index: 0, purpose: "withdraw" }, budget: { memory: 1, cpu: 2 } }] }));
+      expect(await koiosEvaluate("84a4", "http://koios.invalid")).toEqual([]);
+      vi.stubGlobal("fetch", answer({ jsonrpc: "2.0", method: "evaluateTransaction", result: [] }));
+      expect(await koiosEvaluate("84a4", "http://koios.invalid")).toEqual([]);
+      for (const body of [{ jsonrpc: "2.0", method: "evaluateTransaction" }, { jsonrpc: "2.0", result: {} }, { jsonrpc: "2.0", result: "ok" }]) {
+        vi.stubGlobal("fetch", answer(body));
+        await expect(koiosEvaluate("84a4", "http://koios.invalid")).rejects.toThrow(/no error and no evaluation result/);
+      }
+      vi.stubGlobal(
+        "fetch",
+        answer(
+          {
+            jsonrpc: "2.0",
+            error: {
+              code: 3010,
+              message: "Some scripts of the transactions terminated with error(s).",
+              data: [{ validator: { index: 0, purpose: "withdraw" }, error: { message: "x", data: { validationError: "boom\nmore", traces: ["mandate: payment exceeds the per-payment cap"] } } }],
+            },
+          },
+          400,
+        ),
+      );
+      expect(await koiosEvaluate("84a4", "http://koios.invalid")).toEqual([
+        { purpose: "withdraw", index: 0, traces: ["mandate: payment exceeds the per-payment cap"], error: "boom" },
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

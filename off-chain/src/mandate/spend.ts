@@ -137,6 +137,20 @@ type OgmiosFailure = {
   error?: { data?: { validationError?: string; traces?: string[] } };
 };
 
+/** Ogmios v5 (jsonwsp) `EvaluationResult`: `{ "<purpose>:<index>": { memory, steps } }`, at least one entry. */
+export function isLegacyEvaluationPass(result: { EvaluationResult?: unknown; EvaluationFailure?: unknown }): boolean {
+  const r = result.EvaluationResult;
+  if (result.EvaluationFailure !== undefined || r === null || typeof r !== "object" || Array.isArray(r)) return false;
+  const budgets = Object.values(r as Record<string, unknown>);
+  return (
+    budgets.length > 0 &&
+    budgets.every((b) => {
+      const { memory, steps } = (b ?? {}) as { memory?: unknown; steps?: unknown };
+      return typeof memory === "number" && typeof steps === "number";
+    })
+  );
+}
+
 /**
  * Evaluate a transaction with the node-side evaluator behind the provider
  * (Yaci Store forwards to Ogmios `EvaluateTx`). Unlike a local evaluator that
@@ -170,7 +184,13 @@ export async function nodeEvaluation(
         throw err;
       }
     }
-    if ((body as { result?: { EvaluationResult?: unknown } })?.result?.EvaluationResult) return [];
+    const legacy = (body as { result?: { EvaluationResult?: unknown; EvaluationFailure?: unknown } })?.result;
+    if (legacy && "EvaluationResult" in legacy) {
+      // A pass only if it has the shape of one: no failure alongside, and every
+      // entry an execution budget. Anything else is not read as "no script fails".
+      if (isLegacyEvaluationPass(legacy)) return [];
+      throw err;
+    }
     const message = (body as { data?: { message?: string } })?.data?.message;
     if (typeof message !== "string") throw err;
     let parsed: { result?: { EvaluationFailure?: { data?: OgmiosFailure[] } } };

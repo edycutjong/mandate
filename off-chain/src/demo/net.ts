@@ -157,7 +157,13 @@ export async function koiosEvaluate(
   } catch {
     throw new Error(`Koios /ogmios: HTTP ${res.status} ${text.slice(0, 300)}`);
   }
-  if (!body.error) return [];
+  if (!body.error) {
+    // A pass is a JSON-RPC result: the list of each evaluated script's budget
+    // (empty when the transaction runs no script). Any other shape is an
+    // unknown answer, never read as "no script fails".
+    if (Array.isArray(body.result)) return [];
+    throw new Error(`Koios /ogmios: no error and no evaluation result: ${text.slice(0, 300)}`);
+  }
   if (body.error.code !== 3010 || !Array.isArray(body.error.data)) {
     throw new Error(`Ogmios evaluateTransaction refused the transaction itself: ${JSON.stringify(body.error).slice(0, 600)}`);
   }
