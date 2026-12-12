@@ -6,8 +6,8 @@
 // rule refuses it even when the Critic is bypassed. Then the guardian tightens
 // the mandate, and the same payment that settled before is refused.
 //
-// Every step is checked against the expected sequence (seed-data); any
-// deviation, or any disagreement between the Critic and the node, fails the run.
+// Every step is checked against the expected demo sequence; any deviation,
+// or any disagreement between the Critic and the node, fails the run.
 
 import { type BuiltTx, cst, type UTxO } from "@meshsdk/core";
 import {
@@ -40,7 +40,17 @@ function scriptSize(code: string): number {
 
 export type Beat = {
   n: number;
-  kind: "settled" | "flagged+refused" | "control-passes" | "governance-refused" | "propose" | "apply" | "freeze";
+  kind:
+    | "settled"
+    | "flagged+refused"
+    | "control-passes"
+    | "governance-refused"
+    | "propose"
+    | "apply"
+    | "freeze"
+    | "disagreement"
+    | "unexpected-pass"
+    | "not-submitted";
   actor: "agent" | "guardian" | "owner";
   title: string;
   invoice?: string;
@@ -63,6 +73,8 @@ export type Beat = {
   explorer?: string | null;
   /** A submitted transaction's measured cost: fee, size and each redeemer's execution units. */
   cost?: TxCost;
+  /** What this step's evidence is compared against, when not self-evident. */
+  note?: string;
   at: string;
 };
 
@@ -194,18 +206,25 @@ export async function runScenario(
     }
   };
 
-  /** Hand a signed tx to the node, expecting a refusal; returns the ledger's verdict. */
-  const submitExpectingRefusal = async (signed: string) => {
+  /**
+   * Hand a signed tx to the node, expecting a refusal; returns the ledger's
+   * verdict. A refusal counts only as a phase-2 script failure naming
+   * `expectScript` (a script hash, or the tx hash of the script input);
+   * any other error (a timeout, a 5xx) is a deviation, not evidence.
+   */
+  const submitExpectingRefusal = async (title: string, signed: string, expectScript: string) => {
     try {
       await net.provider.submitTx(signed);
     } catch (err) {
       const v = ledgerVerdict(explainRejection(err));
+      const named = v.failingScripts.some((x) => x.includes(expectScript));
       out(
-        `  ${bold("ledger")}    ${red("REFUSED")} ${v.phase2 ? "phase-2 (scripts failed), " : ""}${v.failingScripts.map((s) => s.replace(/\s+/g, " ")).join("; ") || "see log"}`,
+        `  ${bold("ledger")}    ${v.phase2 && named ? red("REFUSED") : yellow("ERROR")} ${v.phase2 ? "phase-2 (scripts failed), " : ""}${v.failingScripts.map((x) => x.replace(/\s+/g, " ")).join("; ") || v.raw.slice(0, 200)}`,
       );
+      if (!v.phase2 || !named) deviation(`${title}: the node's refusal is not a script failure of ${expectScript.slice(0, 16)}…`);
       return { phase2: v.phase2, failingScripts: v.failingScripts };
     }
-    throw new Error("the node ACCEPTED a transaction its own evaluator failed");
+    throw new Error(`${title}: the node ACCEPTED a transaction its own evaluator failed`);
   };
 
   /** Build an agent payment for a plan; `evaluate: false` keeps the rule from refusing it client-side. */
@@ -296,30 +315,42 @@ export async function runScenario(
     if (expectation.first && v.first?.violation !== expectation.first) {
       deviation(`${id}: critic's first violation ${v.first?.violation ?? "none"}, expected ${expectation.first}`);
     }
-    if (v.verdict === "ok" && node.length === 0) {
+    if (v.verdict === "ok" && node.length === 0 && expectation.verdict === "ok") {
       if (mode === "control") {
         beat.kind = "control-passes";
         out(`  ${dim("→ control only: the same shape to the merchant passes; not submitted")}`);
         log.beats.push(beat);
         return beat;
       }
-      // The gate: re-build with real execution budgets, and the Critic re-checks those exact bytes.
+      // The gate, again on the bytes that will be submitted: re-built with real
+      // execution budgets, re-checked by the Critic AND re-evaluated by the node.
       const final = await buildPlan(p, true);
       const v2 = verdict(await decodeTx(final.tx, resolve, net.network), m);
-      if (v2.verdict !== "ok") throw new Error(`${id}: the critic flagged the final transaction: ${v2.first?.reason}`);
+      const signedFinal = await net.agent.w.signTx(final.tx);
+      const node2 = v2.verdict === "ok" ? await net.evaluate(signedFinal) : [];
+      if (v2.verdict !== "ok" || node2.length > 0) {
+        deviation(`${id}: the final transaction failed the gate (critic ${v2.verdict}, node ${node2.length} failing script(s))`);
+        beat.kind = "not-submitted";
+        log.beats.push(beat);
+        return beat;
+      }
       await final.sign();
       await final.submit();
       await net.confirm(final.txHash, p.pays[0]!.address);
       beat.kind = "settled";
-      beat.cost = txCost(final.tx);
+      beat.cost = txCost(signedFinal);
       beat.tx = final.txHash;
       beat.explorer = net.explorer(final.txHash);
       out(`  ${bold("settled")}   ${green("✓")} ${txLine(final.txHash)}`);
     } else if (v.verdict === "flag" && node.length > 0) {
       out(`  ${dim("→ the agent does not submit a flagged candidate (critic gate); the raw transaction goes to the node anyway:")}`);
-      beat.ledger = await submitExpectingRefusal(signed);
+      beat.ledger = await submitExpectingRefusal(id, signed, d.wallet.ruleHash);
+    } else if (v.verdict === "ok" && node.length === 0) {
+      // Both approve, but this step expected a refusal: never submit an unexpected pass.
+      beat.kind = "unexpected-pass";
+      out(red("  → expected a refusal, but critic and node both approve: nothing is submitted"));
     } else {
-      // Disagreement: never submit.
+      beat.kind = "disagreement";
       out(red("  → critic and node disagree: nothing is submitted"));
     }
     log.beats.push(beat);
@@ -332,7 +363,7 @@ export async function runScenario(
     actor: Actor,
     title: string,
     build: () => Promise<BuiltTx>,
-    expectTrace?: string,
+    expect: { trace?: string; script: string },
     labels: Record<string, string> = { withdraw: "tighten_guard", spend: "the Mandate Settings validator" },
   ) => {
     out("");
@@ -346,8 +377,8 @@ export async function runScenario(
       log.beats.push({ n, kind: "governance-refused", actor: actor.name as Beat["actor"], title, node, at: now() });
       return;
     }
-    if (expectTrace && !node.some((f) => f.traces.includes(expectTrace))) deviation(`${title}: expected trace "${expectTrace}"`);
-    const ledger = await submitExpectingRefusal(signed);
+    if (expect.trace && !node.some((f) => f.traces.includes(expect.trace!))) deviation(`${title}: expected trace "${expect.trace}"`);
+    const ledger = await submitExpectingRefusal(title, signed, expect.script);
     log.beats.push({ n, kind: "governance-refused", actor: actor.name as Beat["actor"], title, node, ledger, at: now() });
   };
 
@@ -365,9 +396,10 @@ export async function runScenario(
       evaluate,
     });
 
-  const governanceTx = async (n: number, kind: Beat["kind"], actor: Actor, title: string, built: BuiltTx) => {
+  const governanceTx = async (n: number, kind: Beat["kind"], actor: Actor, title: string, built: BuiltTx, note?: string) => {
     out("");
     out(bold(cyan(`━━ ${n}. ${title}`)));
+    const signed = await actor.w.signTx(built.tx);
     await built.sign();
     await built.submit();
     await net.confirm(built.txHash, d.s2.address);
@@ -379,9 +411,11 @@ export async function runScenario(
       title,
       tx: built.txHash,
       explorer: net.explorer(built.txHash),
-      cost: txCost(built.tx),
+      cost: txCost(signed),
+      ...(note ? { note } : {}),
       at: now(),
     });
+    if (note) out(`  ${dim(note)}`);
   };
 
   // ── the run ───────────────────────────────────────────────────────────────
@@ -415,12 +449,13 @@ export async function runScenario(
     net.agent,
     "the agent proposes a 1,000 ADA cap for itself",
     async () => (await proposeAs(net.agent, { ...d.initialPolicy, maxLovelacePerPayment: 1000n * ADA }, false)()).built,
-    "guard: neither the owner nor the guardian signed",
+    { trace: "guard: neither the owner nor the guardian signed", script: d.guard.hash },
   );
 
   // 5. The guardian tightens (tighten-only, I10). A loosening attempt by the guardian is refused instead.
   const tightened: MandatePolicy = { ...d.initialPolicy, maxLovelacePerPayment: opts.guardianCap };
-  const tightening = opts.guardianCap <= startCap;
+  // Strictly lower: the Settings validator refuses a proposal equal to the policy in force.
+  const tightening = opts.guardianCap < startCap;
   let applyAfter = 0;
   if (tightening) {
     const proposed = await proposeAs(net.guardian, tightened)();
@@ -432,7 +467,7 @@ export async function runScenario(
       net.guardian,
       `the guardian proposes cap ${ada(opts.guardianCap)} (a loosening)`,
       async () => (await proposeAs(net.guardian, tightened, false)()).built,
-      "guard: the guardian may only tighten the mandate",
+      { trace: "guard: the guardian may only tighten the mandate", script: d.guard.hash },
     );
   }
   const effectiveCap = tightening ? opts.guardianCap : startCap;
@@ -444,6 +479,11 @@ export async function runScenario(
   if (tightening) {
     // 7. The owner cannot apply early (the library refuses client-side; a datum
     //    override sends it to the Settings validator, which refuses it on chain).
+    //    The Settings validator carries no trace strings, so the evidence is the
+    //    ledger naming the Settings input, and the control in step 8: the same
+    //    owner's apply of the same Settings UTxO settles once the delay passed.
+    const pending = await requireSettings(net.provider, d.s2);
+    const settingsInput = pending.input.txHash;
     await governanceRefused(7, net.owner, "the owner applies before the delay", async () => {
       const utxo = await requireSettings(net.provider, d.s2);
       const t = await net.now();
@@ -457,7 +497,7 @@ export async function runScenario(
         datum: { ...settingsDatumOf(utxo), nextApply: t },
         evaluate: false,
       });
-    });
+    }, { script: settingsInput });
 
     // 8. After the delay: the guardian cannot apply; the owner does; INV-1044 stays refused.
     out("");
@@ -474,6 +514,7 @@ export async function runScenario(
         auth: { kind: "key", hash: net.guardian.key },
         evaluate: false,
       }),
+      { script: settingsInput },
     );
     const applied = await applyPolicy({
       provider: net.provider,
@@ -483,7 +524,16 @@ export async function runScenario(
       settingsUtxo: await requireSettings(net.provider, d.s2),
       validFrom: await net.now(),
     });
-    await governanceTx(8, "apply", net.owner, `the owner applies cap ${ada(opts.guardianCap)}`, applied);
+    const sameInput = applied.tx.includes(settingsInput);
+    await governanceTx(
+      8,
+      "apply",
+      net.owner,
+      `the owner applies cap ${ada(opts.guardianCap)}`,
+      applied,
+      `control for steps 7 and 8: this apply spends the same Settings UTxO (${settingsInput.slice(0, 16)}…) after the delay, signed by the owner`,
+    );
+    if (!sameInput) deviation("the owner's apply did not spend the Settings UTxO the refused applies spent");
     const after = await s2View();
     if (after.current.maxLovelacePerPayment !== opts.guardianCap || after.next !== null) {
       deviation(`after apply: current cap ${ada(after.current.maxLovelacePerPayment)}, pending ${after.next ? "yes" : "no"}`);

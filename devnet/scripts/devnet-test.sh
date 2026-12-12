@@ -24,6 +24,13 @@ LOG=".yaci-devnet.log"
 YACI_PIDFILE="$HOME/.yaci-cli/yaci-cli.pid"
 
 if ! command -v yaci-devkit >/dev/null 2>&1; then
+  if [ "$#" -gt 0 ]; then
+    # Command mode (`just demo`): there is nothing to skip to. Fail loudly.
+    echo "✗ yaci-devkit is not installed, and this command needs a devnet."
+    echo "  Install it: npm install -g @bloxbean/yaci-devkit"
+    echo "  (or run against Cardano preprod: just demo --preprod)"
+    exit 1
+  fi
   if [ -n "${CARDANO_INIT_REQUIRE_DEVNET:-}" ]; then
     echo "✗ yaci-devkit is not installed, but CARDANO_INIT_REQUIRE_DEVNET is set."
     echo "  Install it: npm install -g @bloxbean/yaci-devkit"

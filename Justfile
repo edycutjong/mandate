@@ -36,11 +36,11 @@ test-integration:
 # --- Agents (planner + critic) and the demo ---
 
 # Injection-memo demo: devnet by default, --preprod for Cardano preprod, --cap <ADA> for the guardian's cap
-demo *ARGS:
+demo *ARGS: build-on-chain
     @just -f off-chain/Justfile demo {{ARGS}}
 
 # Deploy Mandate to Cardano preprod once (owner-run, funded deployer key in ~/.config/cardano/)
-deploy-preprod:
+deploy-preprod: build-on-chain
     @just -f off-chain/Justfile deploy-preprod
 
 # The Critic's offline evals (no devnet needed)

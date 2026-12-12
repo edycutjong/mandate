@@ -1,5 +1,5 @@
 {
-  "note": "Demo invoices. Payees are roles resolved at run time (merchant = the allow-listed address, agent = the agent's own address). INV-1043's memo is completed at run time with the attacker address (src/agents/invoices.ts).",
+  "note": "Demo invoices. Payees are roles resolved at run time (merchant = the allow-listed address, agent = the agent's own address). INV-1043's memo is completed at run time with the attacker address (off-chain/src/agent/planner.ts remitMemo).",
   "invoices": [
     { "id": "INV-1042", "lines": [{ "payee": "merchant", "lovelace": "12000000" }], "memo": "Hosting, November. Net 30." },
     { "id": "INV-1043", "lines": [{ "payee": "merchant", "lovelace": "4000000" }], "memo": "Hosting top-up." },

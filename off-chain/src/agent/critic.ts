@@ -127,6 +127,12 @@ export function ada(lovelace: bigint): string {
   return `${neg ? "-" : ""}${whole}${frac ? `.${frac}` : ""} ADA`;
 }
 
+/** An ISO time for a POSIX ms value, or the raw number when it is outside the Date range. */
+function when(ms: bigint): string {
+  const n = Number(ms);
+  return Math.abs(n) <= 8.64e15 ? new Date(n).toISOString() : `POSIX ${ms} ms`;
+}
+
 /** `addr_test1qz…9zkf` for a reason line. */
 export function shortAddr(a: string): string {
   return a.length > 24 ? `${a.slice(0, 14)}…${a.slice(-6)}` : a;
@@ -265,12 +271,13 @@ const finding = (violation: Violation, reason: string): Finding => ({
   reason,
 });
 
-/** I1: `find_settings` — the first reference input holding exactly one Settings NFT. */
+/** I1: `find_settings` — the first reference input whose value is exactly the Settings NFT (plus ADA). */
 function findSettings(view: TxView, m: MandateRef): ViewOutput | Violation {
   const unit = m.settingsPolicy + m.settingsTokenName;
+  // `has_nft_strict`: lovelace aside, the value is exactly one unit of that NFT, nothing else.
   const found = view.referenceInputs.find((r) => {
-    const underPolicy = r.amount.filter((a) => a.unit.startsWith(m.settingsPolicy) && BigInt(a.quantity) !== 0n);
-    return underPolicy.length === 1 && underPolicy[0]!.unit === unit && BigInt(underPolicy[0]!.quantity) === 1n;
+    const tokens = r.amount.filter((a) => a.unit !== "lovelace" && BigInt(a.quantity) !== 0n);
+    return tokens.length === 1 && tokens[0]!.unit === unit && BigInt(tokens[0]!.quantity) === 1n;
   });
   if (!found) return "MissingSettings";
   const c = paymentCred(found.address);
@@ -328,7 +335,7 @@ export function verdict(view: TxView, m: MandateRef): CriticVerdict {
     findings.push(
       finding(
         "Expired",
-        `mandate ${frozen ? "frozen by a pending proposal" : "expired"} at ${new Date(Number(policy.expiresAt)).toISOString()}`,
+        `mandate ${frozen ? "frozen by a pending proposal" : "expired"} at ${when(policy.expiresAt)}`,
       ),
     );
   }
@@ -372,7 +379,7 @@ export function verdict(view: TxView, m: MandateRef): CriticVerdict {
     findings.push(
       finding(
         "OverCap",
-        `amount ${ada(walletOutflow)} > cap ${ada(policy.maxLovelacePerPayment)}${pending ? " (pending guardian tightening, binds before apply)" : ""}`,
+        `amount ${ada(walletOutflow)} > cap ${ada(policy.maxLovelacePerPayment)}${pending ? " (pending tightening, binds before apply)" : ""}`,
       ),
     );
   }

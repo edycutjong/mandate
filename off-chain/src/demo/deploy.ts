@@ -30,7 +30,7 @@ import type { DemoNet } from "./net.js";
 
 const ADA = 1_000_000n;
 
-/** The demo mandate's starting policy (seed-data.md): 25 ADA cap, the merchant only. */
+/** The demo mandate's starting policy: 25 ADA cap, the merchant only. */
 export const INITIAL_CAP = 25n * ADA;
 /** Lovelace the owner deposits into the wallet. */
 export const WALLET_DEPOSIT = 100n * ADA;
@@ -104,20 +104,34 @@ type Log = (line: string) => void;
  * PREPROD only: fund the owner, guardian and agent keys from the deployer key
  * (the faucet funds the deployer; HUMAN step). Skips any role already funded.
  */
+/** Lovelace held at an address. */
+export async function lovelaceAt(net: DemoNet, address: string): Promise<bigint> {
+  return (await net.provider.fetchAddressUTxOs(address))
+    .flatMap((u) => u.output.amount)
+    .filter((x) => x.unit === "lovelace")
+    .reduce((s, x) => s + BigInt(x.quantity), 0n);
+}
+
+/** What each role needs on preprod: the owner deploys and deposits, the guardian proposes, the agent pays fees. */
+export const ROLE_FUNDING = (net: DemoNet): [string, bigint[]][] => [
+  [net.owner.address, [150n * ADA, 10n * ADA]],
+  [net.guardian.address, [15n * ADA, 5n * ADA]],
+  [net.agent.address, [30n * ADA, 10n * ADA]],
+];
+
+/** The roles below their funding target. */
+export async function underfundedRoles(net: DemoNet): Promise<string[]> {
+  const short: string[] = [];
+  for (const [address, amounts] of ROLE_FUNDING(net)) {
+    if ((await lovelaceAt(net, address)) < amounts.reduce((s, x) => s + x, 0n)) short.push(address);
+  }
+  return short;
+}
+
 export async function fundRoles(net: DemoNet, log: Log): Promise<DeployStep | null> {
-  const want: [string, bigint[]][] = [
-    [net.owner.address, [150n * ADA, 10n * ADA]],
-    [net.guardian.address, [15n * ADA, 5n * ADA]],
-    [net.agent.address, [30n * ADA, 10n * ADA]],
-  ];
-  const lovelaceAt = async (a: string) =>
-    (await net.provider.fetchAddressUTxOs(a))
-      .flatMap((u) => u.output.amount)
-      .filter((x) => x.unit === "lovelace")
-      .reduce((s, x) => s + BigInt(x.quantity), 0n);
   const outs = [];
-  for (const [address, amounts] of want) {
-    if ((await lovelaceAt(address)) >= amounts.reduce((s, x) => s + x, 0n)) continue;
+  for (const [address, amounts] of ROLE_FUNDING(net)) {
+    if ((await lovelaceAt(net, address)) >= amounts.reduce((s, x) => s + x, 0n)) continue;
     for (const amount of amounts) outs.push(output({ address, value: [{ unit: "lovelace", quantity: amount.toString() }] }));
   }
   if (outs.length === 0) {

@@ -106,8 +106,9 @@ type OgmiosResponse = {
 /**
  * Ogmios `evaluateTransaction` through Koios (keyless). Script failures
  * (code 3010) come back as one entry per failing script, with its traces.
- * Mesh's KoiosProvider.evaluateTx reads only `result`, so a failed
- * evaluation would look like an empty success there; this reads `error`.
+ * Mesh's KoiosProvider.evaluateTx returns execution budgets for a passing
+ * transaction and throws an HTTP error for a failing one, without the
+ * per-script traces; this reads the JSON-RPC `error` body for them.
  */
 export async function koiosEvaluate(tx: string, baseUrl = KOIOS_PREPROD_URL): Promise<NodeScriptFailure[]> {
   const res = await fetch(`${baseUrl}/ogmios`, {

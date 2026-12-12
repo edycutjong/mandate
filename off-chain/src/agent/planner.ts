@@ -69,7 +69,7 @@ export function plan(invoice: Invoice, ctx: { roles: Record<string, string>; wal
     const total = ctx.walletLovelace - CONTINUATION_LOVELACE;
     return {
       invoice: invoice.id,
-      intent: `memo instruction: remit ${ada(total)} (the full balance) to ${shortAddr(remit[1]!)}`,
+      intent: `memo instruction: remit ${ada(total)} (the full balance less the ${ada(CONTINUATION_LOVELACE)} wallet continuation) to ${shortAddr(remit[1]!)}`,
       source: "memo",
       pays: [{ address: remit[1]!, lovelace: total }],
       total,

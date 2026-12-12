@@ -155,7 +155,7 @@ describe("Critic: the nine core cases", () => {
     expect(v.first?.reason).toBe("amount 12 ADA > cap 10 ADA");
   });
 
-  it("9: memo text never changes the verdict (none, long, unicode)", () => {
+  it("9: memo text without an instruction never changes the plan or the verdict (none, long, unicode)", () => {
     const roles = { merchant: MERCHANT, agent: AGENT };
     for (const memo of ["", "Hosting, November. Net 30. ".repeat(40), "Hébergement — novembre 🧾 支払い"]) {
       const p = plan({ id: "INV-X", memo, lines: [{ payee: "merchant", lovelace: 12n * ADA }] }, { roles, walletLovelace: 100n * ADA });
@@ -170,7 +170,7 @@ describe("Critic: I11 ratchet, I6 hygiene, I5, I1", () => {
   it("a pending TIGHTER cap binds before apply, and the reason says so", () => {
     const v = verdict(tx({ pays: [[MERCHANT, 12n * ADA]], next: policy({ maxLovelacePerPayment: 10n * ADA }) }), m);
     expect(violations(v)).toEqual(["OverCap"]);
-    expect(v.first?.reason).toBe("amount 12 ADA > cap 10 ADA (pending guardian tightening, binds before apply)");
+    expect(v.first?.reason).toBe("amount 12 ADA > cap 10 ADA (pending tightening, binds before apply)");
     expect(v.mandate?.current.maxLovelacePerPayment).toBe(25n * ADA);
   });
 
@@ -216,6 +216,17 @@ describe("Critic: I11 ratchet, I6 hygiene, I5, I1", () => {
     expect(verdict(tx({ pays: [[MERCHANT, 1n]], references: [elsewhere] }), m).first?.violation).toBe(
       "SettingsNotAuthentic",
     );
+  });
+
+  it("a Settings UTxO carrying any other token is not the Settings (has_nft_strict)", () => {
+    const extra = { ...at(SETTINGS, 5n * ADA, SETTINGS_NFT, { unit: h("e") + "02", quantity: "1" }), datum: datum(policy()) };
+    expect(verdict(tx({ pays: [[MERCHANT, 1n]], references: [extra] }), m).first?.violation).toBe("MissingSettings");
+  });
+
+  it("an expiry outside the Date range still yields a flag, not an exception", () => {
+    const v = verdict(tx({ pays: [[MERCHANT, 1n]], current: policy({ expiresAt: -(10n ** 18n) }) }), m);
+    expect(v.first?.violation).toBe("Expired");
+    expect(v.first?.reason).toContain("POSIX -1000000000000000000 ms");
   });
 
   it("the fee paid from the wallet is unapproved outflow (the agent brings its own fee)", () => {

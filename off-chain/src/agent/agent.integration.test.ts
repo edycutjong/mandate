@@ -2,15 +2,17 @@
 //
 // 1. The whole `just demo` scenario, asserted step by step.
 // 2. Agreement: on further real transactions (the cap boundary, a missing
-//    Settings reference, a change-output skim, an NFT-less decoy input, a
-//    freeze), the Critic's verdict equals the node's script evaluation: `ok`
-//    exactly when no script fails, and when it flags, the rule fails with the
-//    Critic's first reason. A divergence fails the suite, so the off-chain
-//    re-implementation cannot silently drift from the on-chain rule.
+//    Settings reference, a change-output skim, an NFT-less decoy input, the
+//    expiry boundary to the millisecond, a freeze), the Critic's verdict
+//    equals the node's script evaluation: `ok` exactly when no script fails,
+//    and when it flags, the rule fails with the Critic's first reason. A
+//    divergence on any of these fails the suite. (Checks the node never sees
+//    here, such as deposit certificates (I5), are covered offline in
+//    eval.test.ts against hand-built transactions only.)
 
 import { existsSync } from "node:fs";
 import { config as loadDotenv } from "dotenv";
-import { output, type PartEntry } from "@meshsdk/core";
+import { output, type PartEntry, slotAt, timeAt } from "@meshsdk/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agentPaymentParts,
@@ -29,7 +31,7 @@ import { type Deployed, deploy } from "../demo/deploy.js";
 import { type DemoNet, devnet } from "../demo/net.js";
 import { type DemoLog, runScenario } from "../demo/scenario.js";
 import { agreesWithNode, type CriticVerdict, type MandateRef, verdict, type Violation } from "./critic.js";
-import { decodeTx, providerResolver } from "./txview.js";
+import { decodeTx, providerResolver, type TxView } from "./txview.js";
 
 for (const path of ["../.env", ".env.local", ".env"]) {
   if (existsSync(path)) loadDotenv({ path, override: false });
@@ -89,19 +91,20 @@ const agreement: { name: string; critic: string; node: string[] }[] = [];
     expect(drain.ledger?.phase2).toBe(true);
     expect(drain.ledger?.failingScripts).toContain(`RewardingScript (ScriptCredential ${d.wallet.ruleHash})`);
     // Same payee and amount as INV-1042, refused once the guardian proposed 10 ADA, before any apply.
-    expect(demo.beats[6]!.critic?.reasons).toEqual(["I3 amount 12 ADA > cap 10 ADA (pending guardian tightening, binds before apply)"]);
+    expect(demo.beats[6]!.critic?.reasons).toEqual(["I3 amount 12 ADA > cap 10 ADA (pending tightening, binds before apply)"]);
     expect(demo.agreement.checked).toBe(7);
     expect(demo.agreement.agreed).toBe(7);
   }, 600_000);
 
   /** A candidate built unevaluated, judged by the Critic and by the node. */
-  async function judge(name: string, parts: PartEntry[]): Promise<{ v: CriticVerdict; node: NodeScriptFailure[] }> {
+  async function judge(name: string, parts: PartEntry[]): Promise<{ v: CriticVerdict; node: NodeScriptFailure[]; view: TxView }> {
     const built = await buildTx({ provider: net.provider, network: net.network, payer: net.agent.w, parts, evaluate: false });
-    const v = verdict(await decodeTx(built.tx, providerResolver(net.provider), net.network), m);
+    const view = await decodeTx(built.tx, providerResolver(net.provider), net.network);
+    const v = verdict(view, m);
     const node = await net.evaluate(await net.agent.w.signTx(built.tx));
     agreement.push({ name, critic: v.first?.violation ?? "ok", node: node.flatMap((f) => f.traces) });
     expect(agreesWithNode(v, node), `${name}: critic ${v.verdict} ${v.first?.trace ?? ""} vs node ${JSON.stringify(node)}`).toBe(true);
-    return { v, node };
+    return { v, node, view };
   }
 
   const input = async (payTo: string, lovelace: bigint, withSettings = true): Promise<PaymentInput> => {
@@ -153,6 +156,36 @@ const agreement: { name: string; critic: string; node: string[] }[] = [];
     expect(r.node.map((f) => f.purpose).sort()).toEqual(["spend", "withdraw"]); // the wallet core AND the rule
   }, 180_000);
 
+  it("agrees at the expiry boundary: latest valid time == expires_at passes, one slot later fails (I7)", async () => {
+    // The guardian sets expires_at to the last millisecond before slot S
+    // (a tightening of the expiry: binds at once, I11).
+    const S = slotAt(net.network, (await net.now()) + 90_000);
+    const E = timeAt(net.network, S) - 1;
+    const t = await net.now();
+    const p = await proposePolicy({
+      provider: net.provider,
+      network: net.network,
+      payer: net.guardian.w,
+      settings: d.s2,
+      settingsUtxo: await requireSettings(net.provider, d.s2),
+      policy: { ...d.initialPolicy, maxLovelacePerPayment: 10n * ADA, expiresAt: BigInt(E) },
+      validFrom: t,
+      authorizer: d.guard.authorizer,
+      signers: [net.guardian.key],
+    });
+    await p.built.sign();
+    await p.built.submit();
+    await net.confirm(p.built.txHash, d.s2.address);
+    // ttl = S: the upper bound is the start of slot S, exclusive, so the latest valid time is E.
+    const atExpiry = { ...(await input(net.merchant, 5n * ADA)), validUntil: timeAt(net.network, S) };
+    const ok = await judge("latest valid time == expires_at", agentPaymentParts(atExpiry));
+    expect(ok.view.latestValidTime).toBe(E); // the boundary is exact, not approximate
+    expectFirst(ok, "ok");
+    // ttl = S + 1: one slot past expires_at.
+    const past = { ...(await input(net.merchant, 5n * ADA)), validUntil: timeAt(net.network, S + 1) };
+    expectFirst(await judge("latest valid time one slot past expires_at", agentPaymentParts(past)), "Expired");
+  }, 240_000);
+
   it("agrees on a guardian freeze (I7 via I11): a payment under the cap fails as expired", async () => {
     const t = await net.now();
     const frozen = await proposePolicy({
@@ -170,6 +203,6 @@ const agreement: { name: string; critic: string; node: string[] }[] = [];
     await frozen.built.submit();
     await net.confirm(frozen.built.txHash, d.s2.address);
     expectFirst(await judge("5 ADA after the freeze proposal", agentPaymentParts(await input(net.merchant, 5n * ADA))), "Expired");
-    expect(agreement).toHaveLength(6);
+    expect(agreement).toHaveLength(8);
   }, 180_000);
 });

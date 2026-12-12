@@ -14,10 +14,28 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasBundledBlueprint } from "../mandate/index.js";
+import {
+  applyPolicy,
+  decodeMandateSettings,
+  depositToWallet,
+  hasBundledBlueprint,
+  lovelaceOf,
+  proposePolicy,
+  requireSettings,
+  requireWalletUtxo,
+} from "../mandate/index.js";
 import { roleAddress } from "../preprod.js";
 import { ada } from "../agent/critic.js";
-import { type Deployed, deploy, deploymentsMarkdown, loadDeployment, saveDeployment } from "./deploy.js";
+import {
+  type Deployed,
+  deploy,
+  deploymentsMarkdown,
+  loadDeployment,
+  lovelaceAt,
+  saveDeployment,
+  underfundedRoles,
+  WALLET_DEPOSIT,
+} from "./deploy.js";
 import { type DemoNet, devnet, preprod } from "./net.js";
 import { type DemoLog, runScenario } from "./scenario.js";
 
@@ -26,18 +44,43 @@ const offChain = join(here, "../..");
 const repo = join(offChain, "..");
 const PREPROD_RECORD = join(offChain, "deployments/preprod.json");
 
-const args = process.argv.slice(2);
-const flag = (name: string) => args.includes(`--${name}`);
-const value = (name: string) => {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 ? args[i + 1] : undefined;
-};
+// Strict flags: an unknown or valueless flag is an error, never a silent default.
+const FLAGS = new Set(["preprod", "deploy-only", "measure"]);
+const VALUED = new Set(["cap", "network"]);
+const opts = new Map<string, string>();
+const argv = process.argv.slice(2);
+for (let i = 0; i < argv.length; i++) {
+  const m = argv[i]!.match(/^--([a-z-]+)(?:=(.*))?$/);
+  const name = m?.[1];
+  if (!m || !name || (!FLAGS.has(name) && !VALUED.has(name))) {
+    console.error(`unknown argument ${argv[i]}: use --cap <ADA>, --preprod, --network devnet|preprod, --deploy-only, --measure`);
+    process.exit(2);
+  }
+  if (VALUED.has(name)) {
+    const v = m[2] ?? argv[++i];
+    if (v === undefined || v.startsWith("--")) {
+      console.error(`--${name} needs a value`);
+      process.exit(2);
+    }
+    opts.set(name, v);
+  } else opts.set(name, "");
+}
+const flag = (name: string) => opts.has(name);
+const value = (name: string) => opts.get(name);
+if (value("network") !== undefined && !["devnet", "preprod"].includes(value("network")!)) {
+  console.error(`--network is devnet or preprod (got ${value("network")})`);
+  process.exit(2);
+}
 
 const network = flag("preprod") || value("network") === "preprod" ? "preprod" : "devnet";
 const deployOnly = flag("deploy-only");
 const capAda = value("cap") ?? "10";
 if (!/^\d+(\.\d{1,6})?$/.test(capAda) || Number(capAda) <= 0) {
   console.error(`--cap takes a positive ADA amount, e.g. --cap 10 (got ${capAda})`);
+  process.exit(2);
+}
+if (Number(capAda) === 25) {
+  console.error("--cap must differ from the starting 25 ADA cap: the Settings validator refuses a proposal equal to the policy in force");
   process.exit(2);
 }
 const [whole, frac = ""] = capAda.split(".");
@@ -53,15 +96,22 @@ const out = (line: string) => console.log(line);
 async function preprodDeployment(net: DemoNet): Promise<Deployed> {
   const existing = loadDeployment(PREPROD_RECORD);
   if (existing) {
+    const r = existing.record.roles;
+    const mine = { owner: net.owner.address, guardian: net.guardian.address, agent: net.agent.address, merchant: net.merchant };
+    for (const [role, address] of Object.entries(mine)) {
+      if (r[role as keyof typeof r] !== address) {
+        console.error(`~/.config/cardano/preprod-${role}.env is not the ${role} of the recorded deployment: this run cannot drive it.`);
+        process.exit(3);
+      }
+    }
     out(`using the preprod deployment recorded ${existing.record.deployedAt} (off-chain/deployments/preprod.json)`);
     return existing;
   }
   const deployer = roleAddress("deployer");
-  const funded = async (a: string | null) =>
-    a !== null && (await net.provider.fetchAddressUTxOs(a)).length > 0;
-  if (!(await funded(deployer)) && !(await funded(net.owner.address))) {
+  const deployerFunded = deployer !== null && (await lovelaceAt(net, deployer)) >= 250n * 1_000_000n;
+  if (!deployerFunded && (await underfundedRoles(net)).length > 0) {
     console.error(
-      `The preprod deployer key is unfunded. Fund ${deployer ?? "(no deployer key in ~/.config/cardano/)"} from the\n` +
+      `The preprod deployer key holds less than 250 tADA and the roles are not funded. Fund ${deployer ?? "(no deployer key in ~/.config/cardano/)"} from the\n` +
         "Cardano testnet faucet (https://docs.cardano.org/cardano-testnets/tools/faucet/, network: preprod), then re-run.",
     );
     process.exit(3);
@@ -71,6 +121,62 @@ async function preprodDeployment(net: DemoNet): Promise<Deployed> {
   writeFileSync(join(repo, "docs/DEPLOYMENTS.md"), deploymentsMarkdown(d.record));
   out("wrote off-chain/deployments/preprod.json and docs/DEPLOYMENTS.md");
   return d;
+}
+
+/**
+ * Before a preprod run: the scenario starts from the initial 25 ADA mandate.
+ * If an earlier run left it tightened, the owner proposes the initial policy
+ * back (the owner may loosen through tighten_guard) and applies it after the
+ * delay; the wallet is topped up if a run would drain its float.
+ */
+async function preparePreprodRun(net: DemoNet, d: Deployed): Promise<void> {
+  const send = async (built: { sign(): Promise<unknown>; submit(): Promise<unknown>; txHash: string }, what: string) => {
+    await built.sign();
+    await built.submit();
+    await net.confirm(built.txHash, d.s2.address);
+    out(`  reset · ${what}: ${built.txHash}`);
+  };
+  const view = decodeMandateSettings((await requireSettings(net.provider, d.s2)).output.plutusData!);
+  const initialCap = d.initialPolicy.maxLovelacePerPayment;
+  if (view.current.maxLovelacePerPayment !== initialCap) {
+    out(`the preprod mandate is at ${ada(view.current.maxLovelacePerPayment)} from an earlier run; the owner restores ${ada(initialCap)}`);
+    const proposed = await proposePolicy({
+      provider: net.provider,
+      network: net.network,
+      payer: net.owner.w,
+      settings: d.s2,
+      settingsUtxo: await requireSettings(net.provider, d.s2),
+      policy: d.initialPolicy,
+      validFrom: await net.now(),
+      authorizer: d.guard.authorizer,
+      signers: [net.owner.key],
+    });
+    await send(proposed.built, "owner proposes the initial policy");
+    while ((await net.now()) < proposed.applyAfter) await new Promise((r) => setTimeout(r, 10_000));
+    const applied = await applyPolicy({
+      provider: net.provider,
+      network: net.network,
+      payer: net.owner.w,
+      settings: d.s2,
+      settingsUtxo: await requireSettings(net.provider, d.s2),
+      validFrom: await net.now(),
+    });
+    await send(applied, "owner applies it");
+  } else if (view.next !== null) {
+    console.error("The preprod mandate has a pending proposal over the initial policy: the owner applies or overwrites it first.");
+    process.exit(3);
+  }
+  if (lovelaceOf(await requireWalletUtxo(net.provider, d.wallet)) < 40n * 1_000_000n) {
+    const dep = await depositToWallet({ provider: net.provider, network: net.network, payer: net.owner.w, wallet: d.wallet, lovelace: WALLET_DEPOSIT });
+    await dep.sign();
+    await dep.submit();
+    await net.confirm(dep.txHash, d.wallet.address);
+    out(`  reset · owner tops the wallet up by ${ada(WALLET_DEPOSIT)}: ${dep.txHash}`);
+  }
+  if ((await lovelaceAt(net, net.agent.address)) < 10n * 1_000_000n) {
+    console.error(`The agent key ${net.agent.address} holds less than 10 tADA (it pays fees and collateral).`);
+    process.exit(3);
+  }
 }
 
 /** docs/REJECTIONS.md: every refusal of the run, with the node's own words. */
@@ -100,7 +206,7 @@ function rejectionsMarkdown(log: DemoLog): string {
       (log.network === "devnet" ? " (a local Yaci devnet: its transaction hashes exist only on that run's chain)." : "."),
     `Guardian's proposed cap: ${log.guardianCapAda}. Rule script hash: \`${log.deployment.ruleHash}\`.`,
     "",
-    "Each row is a transaction the agent's key signed. \"Critic\" is the off-chain pre-check (`off-chain/src/agent/critic.ts`);",
+    "Each row is a transaction signed by the step's actor. \"Critic\" is the off-chain pre-check (`off-chain/src/agent/critic.ts`);",
     "\"Node evaluation\" is Ogmios `evaluateTransaction` on the signed transaction; \"Ledger\" is the node's answer when the",
     "same signed transaction is submitted anyway. A refused transaction never reaches a block and spends nothing.",
     "",
@@ -130,7 +236,7 @@ function measurementsMarkdown(log: DemoLog): string {
     "",
     `From \`just demo${log.network === "preprod" ? " --preprod" : ""}\` on **${log.network}**, ${log.startedAt}` +
       (log.network === "devnet" ? " (local Yaci devnet; transaction hashes exist only on that run's chain)." : "."),
-    "Every number is read from the transaction bytes the run submitted (`off-chain/src/demo/scenario.ts` `txCost`).",
+    "Every number is read from the signed transaction bytes the run submitted (`off-chain/src/demo/scenario.ts` `txCost`).",
     "",
     "## Script sizes (parameters applied; flat-encoded program bytes)",
     "",
@@ -180,6 +286,7 @@ async function main() {
     net = await preprod();
     d = await preprodDeployment(net);
     if (deployOnly) return;
+    await preparePreprodRun(net, d);
   } else {
     const indexer = (process.env.INDEXER_URL ?? "").trim();
     if (!indexer) {
