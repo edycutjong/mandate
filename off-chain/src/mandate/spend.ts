@@ -15,6 +15,8 @@ import { type MandateWallet, nextPeriodState, periodStateOf, withPeriodState } f
  */
 export const PAYMENT_TTL_MS = 2 * 60 * 1000;
 
+const lovelaceOfAmount = (amount: Asset[]) => BigInt(amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
+
 /** `amount` with `lovelace` taken off its lovelace entry. */
 export function subtractLovelace(amount: Asset[], lovelace: bigint): Asset[] {
   return amount.map((a) =>
@@ -48,7 +50,11 @@ export function agentPaymentParts(o: PaymentInput & { changeAmount?: Asset[] }):
   // A stacked wallet (Mandate + the stock period limit) also advances the
   // period limit's state, and keeps the whole validity range inside one period.
   const current = periodStateOf(o.wallet, o.walletUtxo);
-  const next = current && nextPeriodState(o.wallet, current, o.lovelace, o.validFrom);
+  // The period limit charges the wallet's NET lovelace outflow: the payment,
+  // unless a caller-chosen `changeAmount` keeps less (or more) in the wallet.
+  const kept = o.changeAmount?.find((a) => a.unit === "lovelace")?.quantity;
+  const outflow = kept === undefined ? o.lovelace : lovelaceOfAmount(o.walletUtxo.output.amount) - BigInt(kept);
+  const next = current && nextPeriodState(o.wallet, current, outflow, o.validFrom);
   const validUntil = next ? Math.min(o.validUntil, next.period) : o.validUntil;
   return [
     walletSpendParts({

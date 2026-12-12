@@ -1,7 +1,7 @@
 // Deploy one Mandate: Settings #1 (wallet config), the tighten_guard stake
 // registration, Mandate Settings #2 (propose_auth = the guard, apply_auth =
 // the owner), the Smart Wallet whose only spender is settings_bound_limit
-// (rule registered in the mint), and the wallet deposit. The same code path on
+// (rule and deposit guard registered in the mint), and the wallet deposit. The same code path on
 // a devnet and on preprod. The record keeps every parameter needed to rebuild
 // the scripts, so later runs reuse a preprod deployment instead of redeploying.
 
@@ -194,7 +194,8 @@ export async function deploy(net: DemoNet, log: Log): Promise<Deployed> {
   });
   await send(s2.built, "launch Mandate Settings (cap 25 ADA, merchant only, propose_auth = tighten_guard)", s2.settings.address);
 
-  // The Smart Wallet: spenders = { settings_bound_limit }, rule registered in the mint.
+  // The Smart Wallet: spenders = { settings_bound_limit }, depositors = { the
+  // library's asset_deposit_allow_list, empty: ADA-only deposits }, both registered in the mint.
   const minted = await mintMandateWallet({
     ...common,
     owner: net.owner.w,
@@ -202,7 +203,7 @@ export async function deploy(net: DemoNet, log: Log): Promise<Deployed> {
     walletConfig: s1.settings,
     mandateSettings: s2.settings,
   });
-  await send(minted.built, "mint the Smart Wallet (spenders = {settings_bound_limit}, rule registered)", minted.wallet.address);
+  await send(minted.built, "mint the Smart Wallet (spenders = {settings_bound_limit}, depositors = {asset_deposit_allow_list []}, both registered)", minted.wallet.address);
   const dep = await depositToWallet({ ...common, wallet: minted.wallet, lovelace: WALLET_DEPOSIT });
   await send(dep, `deposit ${WALLET_DEPOSIT / ADA} ADA into the wallet`, minted.wallet.address);
 

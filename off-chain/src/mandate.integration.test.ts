@@ -19,8 +19,8 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { config as loadDotenv } from "dotenv";
-import { type BuiltTx, MeshWallet, output, type UTxO, YaciProvider } from "@meshsdk/core";
-import { walletDatumToData } from "@contracts-library/meshjs";
+import { type BuiltTx, MeshWallet, mint, output, resolveNativeScriptHash, type UTxO, YaciProvider } from "@meshsdk/core";
+import { walletDatumToData, walletDepositParts } from "@contracts-library/meshjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   agentPaymentParts,
@@ -278,7 +278,7 @@ const s2View = async () =>
         walletConfig: ctx.s1,
         mandateSettings: ctx.s2,
       });
-      await waitForTx(provider, await submit(minted.built, `mint ${key} (spenders = {settings_bound_limit})`), minted.wallet.address);
+      await waitForTx(provider, await submit(minted.built, `mint ${key} (spenders = {settings_bound_limit}, depositors = {asset_deposit_allow_list []})`), minted.wallet.address);
       ctx[key] = minted.wallet;
       const dep = await depositToWallet({ provider, network: ctx.network, payer: owner.w, wallet: minted.wallet, lovelace: deposit });
       await waitForTx(provider, await submit(dep, `deposit ${deposit / ADA} ADA into ${key}`), minted.wallet.address);
@@ -622,6 +622,10 @@ const s2View = async () =>
       walletConfig: ctx.s1,
       mandateSettings: ctx.s2,
       periodLimit: { interval: 86_400_000, maxSpend: 20_000_000 },
+      // Registering the rule, the period limit AND the deposit guard inline in
+      // one mint is 18,824 bytes, over the 16,384-byte limit (measured); this
+      // composition test leaves the guard out (reference scripts would fit it).
+      depositGuard: false,
     });
     const stacked = minted.wallet;
     await waitForTx(ctx.provider, await submit(minted.built, "mint a stacked wallet (spenders = {settings_bound_limit, lovelace_spending_period_limit 20 ADA/day})"), stacked.address);
@@ -661,18 +665,27 @@ const s2View = async () =>
     // Only the period limit fails at the node: Mandate's rule approves the same tx.
     expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${stacked.period!.hash})`]);
     expect(v.failingScripts.join()).not.toContain(stacked.ruleHash);
-    // Over Mandate's cap the rule still binds, whatever the period budget says.
-    const over = await rejection("stacked 12 ADA over the 10 ADA cap", async () =>
-      build(agentPaymentParts(await stackedInput(12n * ADA))),
+    // Over Mandate's cap the rule still refuses on a stacked wallet. The day's
+    // budget is nearly spent too, so both scripts fail: the node lists every
+    // failing script, and the rule is one of them with its own reason.
+    const view = await s2View();
+    const cap = [view.current, view.next]
+      .flatMap((p) => (p ? [p.maxLovelacePerPayment] : []))
+      .reduce((a, b) => (a < b ? a : b));
+    const v2 = await ledgerRejects(
+      `stacked ${(cap + ADA) / ADA} ADA over the ${cap / ADA} ADA cap, submitted unevaluated`,
+      await build(agentPaymentParts(await stackedInput(cap + ADA)), false),
+      ctx.agent.w,
     );
-    expect(over.scriptLogs).toContain(R.overCap);
+    expect(v2.failingScripts).toContain(`RewardingScript (ScriptCredential ${stacked.ruleHash})`);
+    expect(nodeFailures(v2.node)).toContain(`withdraw: ${R.overCap}`);
   }, 300_000);
 
-  it("liveness note: with no depositors configured, any key can Deposit into the wallet (value only grows)", async () => {
-    // docs/INVARIANTS.md "Liveness only": the library's Deposit needs no
-    // signature when `depositors` is empty. A key that is neither owner nor
-    // member adds 1 ADA; the wallet keeps its NFT and datum, and the agent's
-    // next payment is simply built against the new UTxO.
+  it("deposit guard: anyone may add ADA, nobody may stuff the wallet with tokens", async () => {
+    // docs/INVARIANTS.md "Token security": the wallet's only depositor is the
+    // library's asset_deposit_allow_list with an empty list. A key that is
+    // neither owner nor member can still add ADA (value only grows), but a
+    // deposit carrying any native asset is refused by the guard.
     await ctx.provider.addressTopup(ctx.attacker.address, "20");
     for (let i = 0; (await ctx.provider.fetchAddressUTxOs(ctx.attacker.address)).length === 0; i++) {
       if (i > 60) throw new Error("devnet faucet did not fund the attacker key");
@@ -682,7 +695,38 @@ const s2View = async () =>
     const dep = await depositToWallet({ provider: ctx.provider, network: ctx.network, payer: ctx.attacker.w, wallet: ctx.wallet, lovelace: 1n * ADA });
     await waitForTx(ctx.provider, await submit(dep, "a non-member key deposits 1 ADA into the wallet"), ctx.wallet.address);
     expect(lovelaceOf(await requireWalletUtxo(ctx.provider, ctx.wallet))).toBe(before + 1n * ADA);
+
+    // The attacker mints 1,000 units of a dust token and deposits them with 2 ADA.
+    const dustScript = { type: "sig" as const, keyHash: ctx.attacker.key };
+    const dustPolicy = resolveNativeScriptHash(dustScript);
+    const dustName = "64757374"; // "dust"
+    const stuffParts = async () => [
+      mint.native({ script: dustScript, assets: { [dustName]: 1000n } }),
+      walletDepositParts({
+        script: ctx.wallet.script,
+        walletUtxo: await requireWalletUtxo(ctx.provider, ctx.wallet),
+        datum: ctx.wallet.datum,
+        deposit: [
+          { unit: "lovelace", quantity: (2n * ADA).toString() },
+          { unit: dustPolicy + dustName, quantity: "1000" },
+        ],
+        depositorScripts: [ctx.wallet.depositGuard!],
+      }),
+    ];
+    const r = await rejection("dust deposit: 1,000 minted tokens into the wallet", async () =>
+      build(await stuffParts(), true, ctx.attacker.w),
+    );
+    expect(r.failed.map((f) => f.tag)).toEqual(["REWARD"]);
+    const v = await ledgerRejects(
+      "dust deposit, submitted unevaluated",
+      await build(await stuffParts(), false, ctx.attacker.w),
+      ctx.attacker.w,
+    );
+    expect(v.phase2).toBe(true);
+    // Exactly one failing script at the node: the deposit guard.
+    expect(v.failingScripts).toEqual([`RewardingScript (ScriptCredential ${ctx.wallet.depositGuardHash!})`]);
+
     const ok = await pay(ctx.merchant.address, 8n * ADA);
-    await waitForTx(ctx.provider, await submit(ok, "PASS 8 ADA after the third-party deposit"), ctx.merchant.address);
-  }, 180_000);
+    await waitForTx(ctx.provider, await submit(ok, "PASS 8 ADA after the ADA deposit and the refused dust deposit"), ctx.merchant.address);
+  }, 240_000);
 });

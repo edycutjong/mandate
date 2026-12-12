@@ -1,10 +1,12 @@
-// The Mandate Smart Wallet: a contracts-library Smart Wallet whose only
-// spender is our `settings_bound_limit` rule (withdraw-0), parameterised by
-// the wallet and by the Mandate Settings NFT. Mint and deposit go through the
-// library's `walletMintParts` / `walletDepositParts`.
+// The Mandate Smart Wallet: a contracts-library Smart Wallet whose spender is
+// our `settings_bound_limit` rule (withdraw-0), parameterised by the wallet and
+// by the Mandate Settings NFT, and whose depositor is the library's stock
+// `asset_deposit_allow_list` with an empty list (ADA-only deposits). Mint and
+// deposit go through the library's `walletMintParts` / `walletDepositParts`.
 
 import {
   applyParamsToScript,
+  type Asset,
   type BuiltTx,
   deserializeAddress,
   deserializeDatum,
@@ -17,6 +19,7 @@ import {
   type UTxO,
 } from "@meshsdk/core";
 import {
+  assetDepositAllowListScript,
   credentialToData,
   lovelaceSpendingPeriodLimitScript,
   nftNameFromRef,
@@ -77,7 +80,16 @@ export type MandateWallet = {
   tokenName: string;
   rule: PlutusScript;
   ruleHash: string;
-  /** The wallet datum as minted (`spenders` = the rule, then the period limit if any). */
+  /**
+   * The library's stock `asset_deposit_allow_list` with an EMPTY list, the
+   * wallet's only depositor: deposits may add ADA, never a native asset. Without
+   * it the library's Deposit needs no signature, and anyone could stuff the
+   * wallet with dust tokens until the core's Spend check no longer fits a
+   * transaction's budget (measured in docs/INVARIANTS.md, "Token security").
+   */
+  depositGuard?: PlutusScript;
+  depositGuardHash?: string;
+  /** The wallet datum as minted (`spenders` = the rule, then the period limit if any; `depositors` = the deposit guard). */
   datum: WalletDatum;
   period?: PeriodLimit & { script: PlutusScript; hash: string };
 };
@@ -95,6 +107,8 @@ export async function mintMandateWallet(o: {
   walletConfig: SettingsInstance;
   mandateSettings: SettingsInstance;
   periodLimit?: PeriodLimit;
+  /** Default true. Off only where the mint would not fit (see the stacked e2e). */
+  depositGuard?: boolean;
 }): Promise<{ built: BuiltTx; wallet: MandateWallet }> {
   const builder = new TxBuilder({ network: o.network, provider: o.provider });
   const { utxos } = await builder.readPayer(o.owner);
@@ -109,7 +123,7 @@ export async function mintMandateWallet(o: {
     walletTokenName: tokenName,
     admin: { kind: "key", hash: o.ownerKeyHash },
   };
-  const wallet = walletFromParams(params, o.mandateSettings.policyId, o.networkId, o.periodLimit);
+  const wallet = walletFromParams(params, o.mandateSettings.policyId, o.networkId, o.periodLimit, o.depositGuard ?? true);
   const { script, rule, datum } = wallet;
   const parts = walletMintParts({
     script,
@@ -117,7 +131,7 @@ export async function mintMandateWallet(o: {
     seedUtxo: toMeshUtxo(seed),
     datum,
     admin: params.admin,
-    registerScripts: wallet.period ? [rule, wallet.period.script] : [rule],
+    registerScripts: [rule, ...(wallet.period ? [wallet.period.script] : []), ...(wallet.depositGuard ? [wallet.depositGuard] : [])],
     networkId: o.networkId,
   });
   return { built: await builder.build(parts, { payer: o.owner }), wallet };
@@ -133,6 +147,7 @@ export function walletFromParams(
   mandateSettingsPolicy: string,
   networkId: 0 | 1,
   periodLimit?: PeriodLimit,
+  withDepositGuard = true,
 ): MandateWallet {
   const script = smartWalletScript(params);
   const hash = resolveScriptHash(script.code, script.version);
@@ -151,8 +166,19 @@ export function walletFromParams(
     });
     return { ...periodLimit, script: periodScript, hash: resolveScriptHash(periodScript.code, periodScript.version) };
   })();
+  const depositGuard = assetDepositAllowListScript({
+    wallet: { kind: "script", hash },
+    walletTokenName: params.walletTokenName,
+    allowed: [],
+  });
+  const depositGuardHash = resolveScriptHash(depositGuard.code, depositGuard.version);
   const spenders: WalletDatum["spenders"] = [{ scriptHash: ruleHash, data: 0 }];
   if (period) spenders.push({ scriptHash: period.hash, data: spendingPeriodStateToData({ period: 0, accSpend: 0 }) });
+  // Canonical (key-sorted) order: the ledger hashes the datum as built, and an
+  // indexer that re-encodes the map in another order would serve a datum whose
+  // hash no longer matches (seen on Yaci with two spenders). The library reads
+  // `spenders` by key, so the order carries no meaning on chain.
+  spenders.sort((a, b) => (a.scriptHash < b.scriptHash ? -1 : a.scriptHash > b.scriptHash ? 1 : 0));
   return {
     params,
     script,
@@ -161,7 +187,8 @@ export function walletFromParams(
     tokenName: params.walletTokenName,
     rule,
     ruleHash,
-    datum: { spenders, depositors: [] },
+    ...(withDepositGuard ? { depositGuard, depositGuardHash } : {}),
+    datum: { spenders, depositors: withDepositGuard ? [{ scriptHash: depositGuardHash, data: 0 }] : [] },
     ...(period ? { period } : {}),
   };
 }
@@ -185,13 +212,15 @@ export function lovelaceOf(utxo: UTxO): bigint {
   return BigInt(utxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0");
 }
 
-/** Deposit lovelace into the wallet (`walletDepositParts`; no depositor scripts). */
+/** Deposit lovelace into the wallet (`walletDepositParts`, the deposit guard invoked). */
 export async function depositToWallet(o: {
   provider: Provider;
   network: NetworkInput;
   payer: TxWallet;
   wallet: MandateWallet;
   lovelace: bigint;
+  /** Deposit these assets instead of `lovelace` alone (the guard refuses any native asset). */
+  assets?: Asset[];
 }): Promise<BuiltTx> {
   const builder = new TxBuilder({ network: o.network, provider: o.provider });
   const walletUtxo = await requireWalletUtxo(o.provider, o.wallet);
@@ -201,7 +230,8 @@ export async function depositToWallet(o: {
     // A deposit keeps every spender's Data as it is on chain (the period
     // limit's state may have advanced since the mint).
     datum: withPeriodState(o.wallet, periodStateOf(o.wallet, walletUtxo)),
-    deposit: [{ unit: "lovelace", quantity: o.lovelace.toString() }],
+    depositorScripts: o.wallet.depositGuard ? [o.wallet.depositGuard] : [],
+    deposit: o.assets ?? [{ unit: "lovelace", quantity: o.lovelace.toString() }],
   });
   return builder.build(parts, { payer: o.payer });
 }
