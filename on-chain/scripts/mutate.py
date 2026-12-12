@@ -120,6 +120,15 @@ MUTANTS = [
      "withdraw_zero.accept_registration(certificate)", "True", 1),
     ("I10", "refusals approved instead of failing", GUARD_VALIDATOR,
      "Some(refusal) -> fail tighten_guard_check.message(refusal)", "Some(_) -> True", 1),
+    # P1g, devportal vulnerability classes (validators/vulnerability_classes.test.ak).
+    ("I1", "Settings matched by policy only (other token name accepted)", SETTINGS,
+     "has_nft_strict(input.output.value, settings_policy, settings_token_name)",
+     "list.has(assets.policies(input.output.value), settings_policy)", 1),
+    ("I1", "first reference input taken as the Settings (ordering)", SETTINGS,
+     "has_nft_strict(input.output.value, settings_policy, settings_token_name)", "True", 1),
+    ("I5", "native assets compared by policy set only (dust swap)", RULE,
+     "assets.without_lovelace(wallet_in(self, wallet, wallet_token_name)) == assets.without_lovelace(",
+     "assets.policies(wallet_in(self, wallet, wallet_token_name)) == assets.policies(", 1),
 ]
 
 
