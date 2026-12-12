@@ -30,11 +30,16 @@
     const io = new IntersectionObserver((entries) => {
       let i = 0;
       for (const e of entries) {
-        if (!e.isIntersecting) continue;
-        io.unobserve(e.target);
-        land(e.target, i++ * 350);
+        if (e.isIntersecting) {
+          io.unobserve(e.target);
+          land(e.target, i++ * 350);
+        } else if (e.boundingClientRect.bottom < 0) {
+          // scrolled past before it was seen: show it without the animation
+          io.unobserve(e.target);
+          e.target.classList.add("is-landed");
+        }
       }
-    }, { threshold: 0.6 });
+    }, { threshold: 0.35 });
     stamps.forEach((s) => io.observe(s));
   };
 

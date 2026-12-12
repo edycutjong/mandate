@@ -284,10 +284,11 @@ function ledger(v: View): string {
 // ─────────────────────────────────────────────────────── the governance strip
 
 function govOutcome(v: View, b: Beat): string {
-  if (b.kind === "governance-refused") return stampEl("refused", "Refused", "script evaluation");
-  if (b.kind === "propose") return stampEl("proposed", "Proposed", "binds now");
-  if (b.kind === "apply") return stampEl("applied", "Applied", "after the delay");
-  return stampEl("void", "Frozen", "void at once");
+  const evalOnly = v.network === "preprod-eval";
+  if (b.kind === "governance-refused") return stampEl("refused", "Refused", evalOnly ? "preprod evaluator" : "script evaluation");
+  if (b.kind === "propose") return stampEl("proposed", "Proposed", evalOnly ? "evaluation ledger" : "binds now");
+  if (b.kind === "apply") return evalOnly ? stampEl("passed", "Applied", "evaluation ledger") : stampEl("applied", "Applied", "after the delay");
+  return stampEl("void", "Frozen", evalOnly ? "evaluation ledger" : "void at once");
 }
 
 function govItem(v: View, b: Beat): string {
