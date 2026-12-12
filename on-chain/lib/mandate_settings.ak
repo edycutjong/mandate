@@ -55,8 +55,8 @@ pub type PolicyDefect {
 }
 
 /// I1: look up the Settings datum on the reference input holding the Mandate
-/// Settings NFT (`has_nft_strict`: exactly one token of that asset and nothing
-/// else under the policy), which must sit at `Script(settings_policy)`. On
+/// Settings NFT (`has_nft_strict`: lovelace plus exactly one unit of that NFT,
+/// no other native asset at all), which must sit at `Script(settings_policy)`. On
 /// stock Settings the NFT cannot sit elsewhere (its mint pins the address), so
 /// the address check is defence in depth. Only `reference_inputs` are
 /// searched: the policy is read, never spent, by an agent payment.
