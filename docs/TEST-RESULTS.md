@@ -13,11 +13,11 @@ failure, so a green run proves the devnet came up and the e2e suite ran.
 | Stage | Result |
 |---|---|
 | `aiken check` (on-chain) | 158 checks, 0 failed: 113 `settings_bound_limit`, 12 governance, 33 `tighten_guard` |
-| off-chain unit tests (no devnet) | 31 passed: 10 Mandate (`off-chain/src/mandate/mandate.test.ts`) + 21 agent evals (`off-chain/src/agent/eval.test.ts`); the 26 devnet tests skip without a devnet |
+| off-chain unit tests (no devnet) | 33 passed: 10 Mandate (`off-chain/src/mandate/mandate.test.ts`) + 23 agent evals (`off-chain/src/agent/eval.test.ts`); the 27 devnet tests skip without a devnet |
 | devnet smoke test (`devnet/integration.test.mjs`) | passed: indexer serving, blueprint with 6 validator entries loaded |
-| devnet e2e (`off-chain/src/mandate.integration.test.ts`) | 20 passed in 82.8 s |
-| devnet agents e2e (`off-chain/src/agent/agent.integration.test.ts`) | 6 passed in 67.0 s: the `just demo` scenario step by step, then critic-vs-node agreement fixtures |
-| total vitest under `just test` | 57 passed (4 files) |
+| devnet e2e (`off-chain/src/mandate.integration.test.ts`) | 20 passed in 82.2 s |
+| devnet agents e2e (`off-chain/src/agent/agent.integration.test.ts`) | 7 passed in 68.1 s: the `just demo` scenario step by step, then critic-vs-node agreement fixtures |
+| total vitest under `just test` | 60 passed (4 files) |
 
 Log of this run: `CARDANO_INIT_REQUIRE_DEVNET=1 just test` on 2026-12-12 after the agents landed.
 The step-by-step e2e section below is from the earlier measured run (124 s wall; e2e 83.7 s, 20 transactions settled, 28 rejections).
@@ -31,7 +31,7 @@ equals Ogmios' script evaluation of the same signed transaction: `ok` exactly
 when no script fails; when it flags, the rule fails with the Critic's first
 reason. 7 candidates come from the demo scenario (INV-1042 settles, INV-1043
 drain, its 12 ADA control, INV-1045 refund skim, INV-1044 before and after the
-apply, INV-1046 settles under the new cap), plus 6 fixtures:
+apply, INV-1046 settles under the new cap), plus 8 fixtures:
 
 | Fixture | Critic | Node trace |
 |---|---|---|
@@ -40,13 +40,15 @@ apply, INV-1046 settles under the new cap), plus 6 fixtures:
 | no Settings reference input | `MissingSettings` (I1) | `mandate: no Mandate Settings reference input` |
 | 5 ADA payment + 3 ADA skimmed into the agent's change | `UnapprovedOutflow` (I4) | `mandate: wallet funds reach a non-allow-listed address` |
 | an NFT-less decoy input at the wallet address | `DecoyWalletInput` (I6) | `mandate: wallet-address input without the wallet NFT` (and the wallet core fails) |
+| latest valid time == `expires_at` (to the millisecond) | ok | (no failure) |
+| latest valid time one slot past `expires_at` | `Expired` (I7) | `mandate: mandate expired` |
 | 5 ADA after a guardian freeze proposal | `Expired` (I7 via I11) | `mandate: mandate expired` |
 
-The offline evals (`just eval-agents`, 21 tests) cover nine core cases (an
+The offline evals (`just eval-agents`, 23 tests) cover nine core cases (an
 allow-listed payment, the maximum drain, exactly the cap, the cap + 1 lovelace,
 a wallet-funded extra output, an expired mandate, malformed Settings, a payment
 after a tighten, memo text variants), the I11 ratchet in both directions, I5,
-I6 and I1, and a drift guard:
+I6 and I1 (including a Settings UTxO carrying a foreign token), and a drift guard:
 every trace string the Critic expects is asserted to appear verbatim in
 `on-chain/lib/mandate_rule.ak`.
 
