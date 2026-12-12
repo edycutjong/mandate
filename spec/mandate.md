@@ -29,7 +29,11 @@ and their tests.
 
 - **Smart Wallet UTxO**: at `Script(wallet_hash)`, carries the wallet NFT
   `(wallet_hash, wallet_token_name)`; its `WalletDatum.spenders` lists
-  `settings_bound_limit` with the canonical marker `0`.
+  `settings_bound_limit` with the canonical marker `0`, and its `depositors`
+  lists the library's stock `asset_deposit_allow_list` with an empty list, so a
+  deposit may add ADA but never a native asset (see `docs/INVARIANTS.md`,
+  "Vulnerability classes": without it anyone could stuff the wallet with tokens
+  until the core's Spend check no longer fits a transaction).
 - **Mandate Settings UTxO**: at `Script(settings_policy)`, carries the NFT
   `(settings_policy, settings_token_name)`; inline `SettingsDatum`:
 
@@ -115,7 +119,10 @@ The rule rejects a spend with the first violated invariant as its trace
 - The owner is the wallet admin and can replace the spender set or close the
   wallet; the threat model is a compromised agent (or guardian), not owner.
 - The cap is per transaction, not cumulative: a compromised agent can repeat
-  capped payments, but only to allow-listed payees. The response is a freeze.
+  capped payments, but only to allow-listed payees. The response is a freeze. For a cumulative bound, list the
+  library's stock `lovelace_spending_period_limit` as a second spender: both
+  must approve every spend (tested in Aiken and on a devnet, `docs/INVARIANTS.md`
+  "Stacking with the library's period limit"); the demo wallet does not.
 - A rogue guardian can still freeze spending (a past expiry or a smaller
   allow-list binds at once under I11): liveness, never theft. It cannot loosen,
   cannot propose a malformed policy and cannot undo a freeze (I10), and cannot

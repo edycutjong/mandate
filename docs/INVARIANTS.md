@@ -10,7 +10,7 @@ A10 and the A2 wrong-address and spent-not-referenced variants are covered in
 Aiken only.
 
 ```
-just test-on-chain                     # aiken check: 184 checks (113 rule + 12 governance + 33 tighten_guard + 9 stacked + 17 vulnerability classes)
+just test-on-chain                     # aiken check: 189 checks (113 rule + 12 governance + 33 tighten_guard + 10 stacked + 21 vulnerability classes)
 just -f on-chain/Justfile mutate       # 48 mutants, each weakening one invariant
 just test                              # the above, then 21 Yaci devnet e2e scenarios (off-chain/src/mandate.integration.test.ts)
 ```
@@ -92,33 +92,55 @@ cases the invariant suite above did not already name; `SBL` is
 | Class | Case | How Mandate handles it | Tests (file:line) |
 |---|---|---|---|
 | Double satisfaction | one payee output counted by two scripts | I4 credits only KEY inputs as the agent's funds; I6 refuses every NFT-less input at the wallet credential; I3 sums every wallet UTxO | SBL:592 `reason_double_satisfaction_second_wallet`, SBL:635 `reason_cross_wallet_double_satisfaction`, SBL:551 `reason_decoy_wallet_address_input`; devnet e2e A1 |
-| Missing UTxO authentication | forged Settings | I1: the Settings NFT (policy AND name, quantity exactly 1) at the Settings validator's own address, read from a reference input | SBL:814 `reason_forged_settings_wrong_policy`, SBL:844 `reason_settings_not_authentic`, SBL:865 `reason_settings_spent_not_referenced` |
-| Unchecked inputs: other token name | a token of the Settings policy under another name; another wallet's NFT of the same script | the lookup matches policy and name; a wallet UTxO needs this wallet's NFT | VC:89 `reason_settings_other_token_name`, VC:93 `fail_settings_other_token_name`, SBL:592 (wallet `wallet-b`) |
+| Missing UTxO authentication | forged Settings | I1: the Settings NFT (policy AND name, exactly one, `has_nft_strict`) at the Settings validator's own address, read from a reference input | SBL:814 `reason_forged_settings_wrong_policy`, SBL:844 `reason_settings_not_authentic`, SBL:865 `reason_settings_spent_not_referenced` |
+| Unchecked inputs: other token name | a token of the Settings policy under another name; another wallet's NFT of the same script | the lookup matches policy and name; a wallet UTxO needs this wallet's NFT | VC:95 `reason_settings_other_token_name`, VC:99 `fail_settings_other_token_name`, SBL:592 `reason_double_satisfaction_second_wallet` (wallet `wallet-b`) |
 | Unchecked inputs: arbitrary datum | malformed or unexpected Settings datum | I2 fails closed on any schema or bound defect | SBL:889 `reason_malformed_datum`, SBL:974 `reason_allowlist_over_8` |
-| Unchecked inputs: other redeemer | a redeemer value that selects a weaker path | the rule ignores its redeemer | VC:100 `pass_any_redeemer_same_verdict`, VC:105 `fail_any_redeemer_over_cap` |
-| Unchecked inputs: missed input validation | a second wallet UTxO or decoy input slips past "the" input | the rule never reads "the" input: I3/I4/I5 fold over every input and output, I6 checks every input at the wallet credential | SBL:592, SBL:551 |
+| Unchecked inputs: other redeemer | a redeemer value that selects a weaker path | the rule ignores its redeemer | VC:106 `pass_any_redeemer_same_verdict`, VC:111 `fail_any_redeemer_over_cap` |
+| Unchecked inputs: missed input validation | a second wallet UTxO or decoy input slips past "the" input | the rule never reads "the" input: I3/I4/I5 fold over every input and output, I6 checks every input at the wallet credential | SBL:592 `reason_double_satisfaction_second_wallet`, SBL:551 `reason_decoy_wallet_address_input` |
 | Unchecked inputs: signature domain separation | a signed message replayed in another context | not applicable: the rule verifies no off-chain signed message (spend authority is the ledger's `extra_signatories`, checked by the library's M-of-N floor) | none |
-| Time handling | validity range used the wrong way round | I7 reads the UPPER bound (the latest moment the tx can be valid), inclusive and exclusive bounds handled; an unbounded upper bound is refused; the lower bound may be anything | SBL:730 `reason_unbounded_validity`, SBL:752 `reason_upper_after_expiry`, SBL:772 `reason_exclusive_upper_two_after_expiry`, VC:184 `pass_unbounded_lower_bound`, VC:188 `reason_unbounded_lower_bound_cap_still_binds` |
-| Token security: value handling | tokens leave the wallet; part of a token amount is swapped out | I5: the wallet's non-ADA value is equal on both legs (full `Value` equality, not a policy set) | SBL:523 `reason_native_asset_leaves`, VC:235 `reason_foreign_dust_taken_out`, VC:240 `reason_foreign_dust_partly_taken_out` |
-| Token security: dust | someone deposits foreign tokens into the wallet | the rule keeps working: dust rides along on the continuation (see the liveness note below) | VC:227 `pass_foreign_dust_rides_along`, VC:231 `reason_none_foreign_dust_rides_along` |
+| Time handling | validity range used the wrong way round | I7 reads the UPPER bound (the latest moment the tx can be valid), inclusive and exclusive bounds handled; an unbounded upper bound is refused; the lower bound may be anything | SBL:730 `reason_unbounded_validity`, SBL:752 `reason_upper_after_expiry`, SBL:772 `reason_exclusive_upper_two_after_expiry`, VC:208 `pass_unbounded_lower_bound`, VC:212 `reason_unbounded_lower_bound_cap_still_binds` |
+| Time handling: considerations | "now" taken from the range; range length | not applicable: the rule never treats a bound as "now" and puts no limit on the range length; I7 only needs the latest valid moment to be at or before `expires_at`, which holds for any range that passes | (as above) |
+| Token security: value handling | tokens leave the wallet; part of a token amount is swapped out | I5: the wallet's non-ADA value is equal on both legs (full `Value` equality, not a policy set) | SBL:523 `reason_native_asset_leaves`, VC:259 `reason_foreign_dust_taken_out`, VC:264 `reason_foreign_dust_partly_taken_out` |
+| Token security: value normalization, zero quantities | a zero-quantity entry makes two equal values compare unequal (or the reverse) | both legs of I5 are built by the library's `sum_at_credential`, i.e. stdlib `assets.merge` from `assets.zero`, which drops entries that sum to zero (`dict_strategy.sum_if_non_zero`), so `==` compares normalized values | VC:264 `reason_foreign_dust_partly_taken_out` (a 1-unit difference is caught) |
+| Token security: dust / unbounded value | a third party stuffs the wallet UTxO with foreign tokens so the wallet core's Spend check no longer fits a transaction | the wallet's only depositor is the library's stock `asset_deposit_allow_list` with an EMPTY list: a deposit may add ADA, never a native asset. Measured why it matters (below). Dust that is already there rides along: the rule keeps approving | devnet e2e "deposit guard" (a 1,000-unit token deposit refused, only the guard fails at the node); VC:251 `pass_foreign_dust_rides_along`, VC:255 `reason_none_foreign_dust_rides_along`; VC:311 `measure_fixture_100_dust_tokens`, VC:315 `measure_rule_100_dust_tokens`, VC:319 `measure_core_100_dust_tokens` |
 | Token security: infinite mint | an unbounded mint under a trusted policy | not applicable to the rule: Mandate mints nothing; the wallet NFT and the Settings NFT are the library's one-shot mints | none |
 | Staking and certificates | rule registered with state, delegated, or unregistered while listed; value leaves through deposits or donations | I8 (publish accepts only the stateless registration and the unregistration when the rule leaves the wallet); I5 refuses treasury donations, proposal and registration deposits | SBL:1172 `fail_register_nonzero_data`, SBL:1176 `fail_publish_delegation_certificate`, SBL:415 `reason_treasury_donation`, SBL:453 `reason_proposal_deposit`, SBL:475 `reason_registration_deposit` |
-| Staking: insufficient staking control | the continuation re-stakes the wallet to an attacker key | the rule identifies wallet UTxOs by payment credential + NFT; the library's wallet core pins the continuation to the input's FULL address (`checks.ak` `validate_spend_continuation`: `output.address == old_address`). The tests run that library check on the same payment. The wallet sits at an enterprise script address (no stake part) | VC:284 `pass_core_keeps_wallet_address`, VC:288 `core_refuses_restaked_wallet_continuation`, VC:296 `wallet_fixture_has_no_stake_part` |
+| Staking: insufficient staking control | the continuation re-stakes the wallet to an attacker key | the rule identifies wallet UTxOs by payment credential + NFT; the library's wallet core pins the continuation to the input's FULL address (`checks.ak` `validate_spend_continuation`: `output.address == old_address`); the tests run that library check on the same payment | VC:363 `pass_core_keeps_wallet_address`, VC:367 `core_refuses_restaked_wallet_continuation` |
 | Resource exhaustion: unbounded datum | an oversized allow-list makes every spend too expensive | I2 bounds the allow-list to 8 and fails closed above it; 8 entries cost about 7 % of preprod's per-tx memory (below) | SBL:974 `reason_allowlist_over_8`, SBL:984 `pass_allowlist_8_entries` |
 | Resource exhaustion: unbounded inputs | many inputs or outputs | each fold is linear in the transaction, whose size the ledger caps (16,384 bytes); the agent builds and pays for its own transaction | none (bounded by the ledger) |
-| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | every check is live: each of the 48 mutants below removes or weakens one check and at least one test fails | mutation test below |
-| Evaluation and grinding: hash grinding on ordering | the submitter orders inputs (tx ids) so a check sees the wrong UTxO | no check depends on input or reference-input order or index: a look-alike Settings listed first is skipped; reordered inputs and outputs give the same verdict | VC:137 `reason_none_lookalike_listed_before_real_settings`, VC:141 `reason_lookalike_first_does_not_relax_cap`, VC:155 `reason_none_reordered_inputs_outputs`, VC:159 `reason_reordered_over_cap` |
+| Resource exhaustion: cheap spam, UTxO contention | someone spends the wallet UTxO or the Settings UTxO first, again and again | liveness only, see the notes below: the wallet UTxO can be consumed by any ADA deposit (each costs the spammer a fee and at least min-ADA added to the wallet); the Settings UTxO only by its own governance keys | none (liveness) |
+| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | each check that a mutant in the table below removes or weakens has a test that fails without it (48 mutants: 37 for the rule's checks I1-I8, I11 and its failure path, 11 for `tighten_guard`; 46-48 were added with these tests); this covers the listed checks, not every expression | mutation test below |
+| Evaluation and grinding: hash grinding on ordering | the submitter orders inputs (tx ids) so a check sees the wrong UTxO | no check depends on input or reference-input order or index: a look-alike Settings at the real Settings address, with a loose policy and listed first, is skipped; reordered inputs and outputs give the same verdict | VC:150 `reason_none_lookalike_listed_before_real_settings`, VC:154 `reason_loose_lookalike_first_does_not_admit_attacker`, VC:161 `reason_loose_lookalike_first_does_not_relax_cap`, VC:165 `fail_loose_lookalike_first_attacker`, VC:179 `reason_none_reordered_inputs_outputs`, VC:183 `reason_reordered_over_cap` |
+
+**Why the deposit guard (measured).** The library's `Deposit` runs every
+`depositors` script and needs no signature, so with no depositor anyone could
+add tokens to the wallet. Mandate's rule does not care (its I5 equality is
+cheap), but the wallet core's Spend check walks the value pairwise.
+`vulnerability_classes.test.ak` builds the canonical 12 ADA payment from a
+wallet holding 100 foreign tokens (2-byte names, one policy) and reports, via
+`aiken check`, the fixture alone and each check on it; the difference is the
+check's own cost:
+
+| N tokens | Mandate rule (net mem / cpu) | library core `validate_spend_continuation` (net mem / cpu) |
+|---|---|---|
+| 100 | 753,632 / 264,997,985 | 22,963,921 / 6,776,656,681 |
+
+Preprod's per-transaction limit is 17,500,000 mem / 10,000,000,000 cpu (Koios
+`epoch_params`, epoch 331), so at 100 tokens the core check alone needs 131 %
+of the memory a whole transaction may use: an agent could not spend from such
+a wallet (the owner could still `Close` it; closing does not walk the value).
+The exact token count at which an unguarded wallet stops being spendable was
+not measured; the guard removes the question.
 
 Liveness only, documented rather than fixed (no path moves wallet funds):
 
-- **Deposits and contention.** The wallet is minted with no `depositors`, so the
-  library's `Deposit` (`checks.ak` `validate_deposit`) needs no signature: anyone
-  can spend the wallet UTxO into a continuation holding at least as much value. The devnet e2e shows it: a key that is neither owner nor member deposits
-  1 ADA, and the agent's next payment settles against the new UTxO.
-  Value cannot leave that way, but a third party can add foreign tokens (more
-  min-ADA, larger transactions) or consume the UTxO ahead of the agent's
-  payment, which then has to be rebuilt. The stock mitigation is a depositor
-  rule (the library's `asset_deposit_allow_list`); v1 does not configure one.
+- **Deposits and contention.** `Deposit` still needs no signature for ADA: any
+  key can spend the wallet UTxO into a continuation holding more ADA. The
+  devnet e2e shows it: a key that is neither owner nor member deposits 1 ADA,
+  and the agent's next payment settles against the new UTxO. Value cannot
+  leave that way, but a spammer who does it every block makes the agent's
+  payment fail and be rebuilt (each attempt costs the spammer a fee plus the
+  ADA it adds to the wallet).
 - **Settings contention.** Every propose or apply spends the Mandate Settings
   UTxO, so an agent payment built against the old one fails (its reference
   input is gone) and is rebuilt. A guardian key spamming proposals delays
@@ -138,42 +160,54 @@ the sum per fixed period (its `{period, acc_spend}` state advances in the
 wallet datum, which Mandate's I8 check tolerates because it reads only its own
 marker).
 
-- Aiken (`on-chain/validators/stacked_period_limit.test.ak`, 9 tests): both
-  scripts run on the same ledger-balanced transactions: first and second
-  payment of a day pass both; a 12 ADA payment under the 25 ADA cap that takes
-  the day to 32 ADA of a 30 ADA budget passes Mandate and fails the period
-  limit; an understated `acc_spend` in the continuation fails the period limit;
-  the next day resets the budget; 26 ADA within a loose budget and 10 ADA to an
-  unlisted payee pass the period limit and fail Mandate (`OverCap`,
-  `UnapprovedOutflow`).
+- Aiken (`on-chain/validators/stacked_period_limit.test.ak`, 10 tests, daily
+  budget 30 ADA): both scripts run on the same ledger-balanced transactions:
+  first and second payment of a day pass both; a 12 ADA payment under the 25 ADA
+  cap that takes the day to 32 ADA passes Mandate and fails the period limit;
+  a 12 ADA payment after 10 ADA that writes `acc_spend = 0` instead of 22 ADA
+  fails the period limit, its honest twin passes; the next day resets the
+  budget; 26 ADA (within the budget, over the cap) and 10 ADA to an unlisted
+  payee pass the period limit and fail Mandate (`OverCap`, `UnapprovedOutflow`,
+  each also as a validator-level `fail` test).
 - Devnet e2e (last scenario of `off-chain/src/mandate.integration.test.ts`): a
   wallet minted with `spenders = {settings_bound_limit, lovelace_spending_period_limit
   20 ADA/day}` settles two 8 ADA payments (state `acc_spend = 16 ADA`), then
   a third 8 ADA payment, under the 10 ADA cap in force, is refused: submitted
   unevaluated, the node reports exactly one failing script, the period limit's
-  reward credential; Mandate's rule passes on the same transaction. A 12 ADA
-  payment is refused by Mandate's rule with `mandate: payment exceeds the
-  per-payment cap`.
-- Off-chain: `mintMandateWallet({ periodLimit })` adds the second spender;
-  `agentPaymentParts` advances its state and keeps the validity range inside
-  one period. The demo wallet does not use it.
+  reward credential; Mandate's rule passes on the same transaction. A payment of
+  the cap in force + 1 ADA, submitted unevaluated, is refused with BOTH scripts
+  failing (it also exceeds the day's remaining 4 ADA): the rule among them, with
+  `mandate: payment exceeds the per-payment cap`. The Aiken tests above isolate
+  the cap. This e2e wallet has no deposit guard: registering the rule, the
+  period limit and the guard inline in one mint measured 18,824 bytes, over the
+  16,384-byte limit (reference scripts would fit it).
+- Off-chain: `mintMandateWallet({ periodLimit })` adds the second spender
+  (`spenders` kept in key order: Yaci's indexer serves a two-entry map in
+  another order than the ledger hashed, which broke the datum check of the
+  next spend until the order was made canonical);
+  `agentPaymentParts` advances its state from the wallet's net outflow and
+  keeps the validity range inside one period (so in the last two minutes of a
+  period the range is shorter). The demo wallet does not use it, and the
+  adversarial builders in `off-chain/src/mandate/attacks.ts` assume a wallet
+  without it.
 
 ## Mutation test
 
 `on-chain/scripts/mutate.py` rewrites one snippet of a validator per mutant,
 runs `aiken check`, and restores the file. A mutant is killed when at least one
-test fails. Run on 2026-12-12: **48 killed, 0 survived, 0 invalid of 48** (mutants 35-45
+test fails. Run on 2026-12-12 (mutants 1-47 in one run, 48 re-run alone with
+`--only 48` after the first run was stopped by a time limit): **48 killed, 0 survived, 0 invalid of 48** (mutants 35-45
 weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 
-| # | Inv | Mutant | Failing tests (of 184) |
+| # | Inv | Mutant | Failing tests (of 189) |
 |---|---|---|---|
 | 1 | I3 | cap off by one (allows cap + 1) | 3 |
-| 2 | I3 | cap check removed | 16 |
+| 2 | I3 | cap check removed | 17 |
 | 3 | I3 | cap made strict (exact cap rejected) | 6 |
 | 4 | I3 | outflow counts only the first wallet UTxO | 4 |
-| 5 | I4 | recipient conservation removed | 29 |
+| 5 | I4 | recipient conservation removed | 30 |
 | 6 | I4 | reference inputs counted as agent funds | 2 |
-| 7 | I4 | script inputs counted as agent funds (cross-wallet double satisfaction) | 29 |
+| 7 | I4 | script inputs counted as agent funds (cross-wallet double satisfaction) | 30 |
 | 8 | I4 | fee not counted | 4 |
 | 9 | I4 | any output at the wallet credential treated as wallet | 2 |
 | 10 | I4 | allow-list matched on payment credential only | 2 |
@@ -200,7 +234,7 @@ weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 | 31 | I11 | malformed pending next ignored | 4 |
 | 32 | I8 | registration marker unchecked | 1 |
 | 33 | I8 | other purposes accepted | 1 |
-| 34 | all | violations approved instead of failing | 42 |
+| 34 | all | violations approved instead of failing | 44 |
 | 35 | I10 | guardian may raise the cap | 4 |
 | 36 | I10 | guardian may add recipients | 1 |
 | 37 | I10 | guardian may extend the expiry | 2 |
@@ -213,10 +247,10 @@ weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 | 44 | I10 | any certificate accepted by publish | 2 |
 | 45 | I10 | refusals approved instead of failing | 2 |
 | 46 | I1 | Settings matched by policy only (other token name accepted) | 2 |
-| 47 | I1 | first reference input taken as the Settings (ordering) | 5 |
+| 47 | I1 | first reference input taken as the Settings (ordering) | 7 |
 | 48 | I5 | native assets compared by policy set only (dust swap) | 1 |
 
-Failing tests are counted out of the 184 checks of `aiken check`.
+Failing tests are counted out of the 189 checks of `aiken check`.
 
 ## End to end on a Yaci devnet
 
@@ -255,8 +289,8 @@ from the library's MeshJS parts. Rejections are asserted at up to three layers:
 | I11 freeze: the guardian proposes `expires_at = now` | A3b | 5 ADA refused, trace `mandate expired` |
 | I10 the guardian re-proposes the old expiry over its freeze | A11 | guard trace `the guardian may only tighten the mandate` |
 | I10 the owner overwrites the freeze (current policy, cap + 1 lovelace) | I10 | an 8 ADA payment settles again |
-| stacked wallet (`spenders` = rule + stock `lovelace_spending_period_limit`, 20 ADA/day): two 8 ADA payments, then a third | stacking | two settle; the third (day total 24 ADA, under the 10 ADA cap) is refused by the node with exactly one failing script, the period limit's; 12 ADA refused by the rule (`payment exceeds the per-payment cap`) |
-| a key that is neither owner nor member deposits 1 ADA (no `depositors` configured) | liveness note | the deposit settles and the wallet grows by 1 ADA; the agent's next 8 ADA payment settles |
+| stacked wallet (`spenders` = rule + stock `lovelace_spending_period_limit`, 20 ADA/day): two 8 ADA payments, then a third | stacking | two settle; the third (day total 24 ADA, under the 10 ADA cap) is refused by the node with exactly one failing script, the period limit's; 11 ADA (cap + 1) fails both, the rule with `payment exceeds the per-payment cap` |
+| deposit guard: a key that is neither owner nor member deposits 1 ADA, then mints 1,000 units of its own token and deposits them | token security | the ADA deposit settles (liveness note); the token deposit is refused at evaluation and by the node, whose only failing script is the guard's reward credential; the agent's next 8 ADA payment settles |
 
 The library's Settings validator carries no traces, so its refusals are
 asserted by the failing part (the Settings `SPEND`); each has a passing twin in
@@ -275,3 +309,9 @@ the same run (the guardian's propose, the owner's apply after the delay).
   17,500,000 mem / 10,000,000,000 cpu (Koios `epoch_params`, epoch 330:
   `max_tx_ex_mem`, `max_tx_ex_steps`): about 7 % of mem and 4 % of cpu, so the
   bound of 8 stays.
+- Transaction sizes, from the preprod-evaluation run
+  ([`PREPROD-EVALUATION.md`](PREPROD-EVALUATION.md), preprod's own
+  parameters: max 16,384 bytes): the wallet mint, which carries the wallet
+  validator, the rule and the deposit guard inline, is 16,093 bytes (291 bytes
+  to spare); an agent payment, with the wallet validator and the rule inline,
+  is 13,536 bytes. Reference scripts would shrink both; v1 does not use them.
