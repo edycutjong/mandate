@@ -51,6 +51,10 @@ eval-agents:
 preprod-check:
     @just -f off-chain/Justfile preprod-check
 
+# Keyless, no tADA, submits nothing: preprod's evaluator runs the rule script and returns the failing script + trace
+koios-eval-check: build-on-chain
+    @just -f off-chain/Justfile koios-eval-check
+
 # Script sizes, fees and execution units from the latest demo log (--preprod for the preprod run)
 measure *ARGS:
     @just -f off-chain/Justfile measure {{ARGS}}

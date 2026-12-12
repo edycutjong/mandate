@@ -94,6 +94,18 @@ export async function devnet(indexerUrl: string, adminUrl: string): Promise<Demo
   };
 }
 
+/**
+ * An output Ogmios should treat as unspent during evaluation only
+ * (`additionalUtxo`): it lets a transaction be evaluated against the live
+ * network's protocol parameters and cost models without existing on chain.
+ */
+export type OgmiosUtxo = {
+  transaction: { id: string };
+  index: number;
+  address: string;
+  value: { ada: { lovelace: number } };
+};
+
 type OgmiosResponse = {
   result?: unknown;
   error?: {
@@ -110,11 +122,16 @@ type OgmiosResponse = {
  * transaction and throws an HTTP error for a failing one, without the
  * per-script traces; this reads the JSON-RPC `error` body for them.
  */
-export async function koiosEvaluate(tx: string, baseUrl = KOIOS_PREPROD_URL): Promise<NodeScriptFailure[]> {
+export async function koiosEvaluate(
+  tx: string,
+  baseUrl = KOIOS_PREPROD_URL,
+  additionalUtxo?: OgmiosUtxo[],
+): Promise<NodeScriptFailure[]> {
+  const params = { transaction: { cbor: tx }, ...(additionalUtxo ? { additionalUtxo } : {}) };
   const res = await fetch(`${baseUrl}/ogmios`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", method: "evaluateTransaction", params: { transaction: { cbor: tx } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", method: "evaluateTransaction", params }),
     signal: AbortSignal.timeout(30_000),
   });
   // Koios answers a JSON-RPC error (including script failures) with HTTP 400.

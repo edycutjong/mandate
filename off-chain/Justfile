@@ -39,6 +39,11 @@ preprod-check: _install
 demo *ARGS: _install
     @sh scripts/demo.sh {{ARGS}}
 
+# Keyless, no tADA, submits nothing: preprod's evaluator (Ogmios via Koios) runs
+# the rule script on an evaluation-only input and returns the failing script + trace.
+koios-eval-check: _install
+    @npm run --silent bundle-blueprint >/dev/null && npx tsx src/koios-eval-check.ts
+
 # Deploy Mandate to preprod once (owner-run; funded deployer key in ~/.config/cardano/).
 deploy-preprod: _install
     @npm run --silent bundle-blueprint >/dev/null && npx tsx src/demo/main.ts --preprod --deploy-only
