@@ -39,7 +39,7 @@
   <div class="diagram-container">
 <svg viewBox="0 0 1128 1100" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="mandate-architecture-title mandate-architecture-desc">
 <title id="mandate-architecture-title">Mandate: architecture as built</title>
-<desc id="mandate-architecture-desc">An agent key spends from a contracts-library Smart Wallet whose only spender is the new withdraw-0 rule settings_bound_limit; the rule reads the per-payment cap, recipient allow-list and expiry from the Mandate Settings reference input, which the guardian may only tighten through the new tighten_guard and the owner applies; invoice INV-1042 to the allow-listed merchant settles on a local Yaci devnet, while the memo-injected INV-1043 drain to the attacker is refused at script evaluation with the trace "mandate: wallet funds reach a non-allow-listed address".</desc>
+<desc id="mandate-architecture-desc">An agent key spends from a contracts-library Smart Wallet whose only spender is the new withdraw-0 rule settings_bound_limit; the rule reads the per-payment cap, recipient allow-list and expiry from the Mandate Settings reference input, which the guardian may only tighten through the new tighten_guard and the owner applies; invoice INV-1042 to the allow-listed merchant settles on Cardano preprod (and on a local Yaci devnet in the tests), while the memo-injected INV-1043 drain to the attacker is refused at script evaluation with the trace "mandate: wallet funds reach a non-allow-listed address".</desc>
 <defs>
 <marker id="mandate-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#575A55"/></marker>
 <marker id="mandate-architecture-arrow-ink" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1B2A3A"/></marker>
@@ -62,7 +62,7 @@
 <text x="50" y="131.8" font-family="'IBM Plex Mono', Menlo, monospace" font-size="10.5" font-weight="500" fill="#575A55" text-anchor="start" letter-spacing="0.14em">OFF-CHAIN · KEY HOLDERS</text>
 <rect x="368" y="248" width="728" height="420" rx="8" fill="rgba(27,42,58,0.025)" stroke="rgba(27,42,58,0.28)" stroke-width="0.8"/>
 <rect x="380" y="241" width="338.3" height="14" rx="2" fill="#EFE8D3"/>
-<text x="386" y="251.8" font-family="'IBM Plex Mono', Menlo, monospace" font-size="10.5" font-weight="500" fill="#575A55" text-anchor="start" letter-spacing="0.14em">ON-CHAIN · YACI DEVNET · PREPROD EVALUATOR</text>
+<text x="386" y="251.8" font-family="'IBM Plex Mono', Menlo, monospace" font-size="10.5" font-weight="500" fill="#575A55" text-anchor="start" letter-spacing="0.14em">ON-CHAIN · CARDANO PREPROD · YACI DEVNET</text>
 <path d="M 280,200.0 H 816 Q 824,200.0 824,208.0 V 272" fill="none" stroke="#575A55" stroke-width="1.2" marker-end="url(#mandate-architecture-arrow)"/>
 <line x1="280" y1="338.0" x2="384" y2="338.0" stroke="#575A55" stroke-width="1.2" marker-end="url(#mandate-architecture-arrow)"/>
 <line x1="688" y1="338.0" x2="792" y2="338.0" stroke="#575A55" stroke-width="1.2" marker-end="url(#mandate-architecture-arrow)"/>
@@ -188,14 +188,14 @@
 <text x="56" y="896" font-family="'IBM Plex Mono', Menlo, monospace" font-size="12" font-weight="400" fill="#575A55" text-anchor="start">12 ADA, inside a 25 ADA cap, to an allow-listed payee</text>
 <rect x="48" y="908" width="480" height="44" rx="3" fill="rgba(31,107,87,0.09)"/>
 <text x="60" y="926" font-family="'IBM Plex Mono', Menlo, monospace" font-size="13" font-weight="400" fill="#1B2A3A" text-anchor="start">critic: within the mandate · node: no script fails</text>
-<text x="60" y="943" font-family="'IBM Plex Mono', Menlo, monospace" font-size="13" font-weight="500" fill="#1F6B57" text-anchor="start">settles on a Yaci devnet · passes preprod's evaluator</text>
+<text x="60" y="943" font-family="'IBM Plex Mono', Menlo, monospace" font-size="13" font-weight="500" fill="#1F6B57" text-anchor="start">settles on preprod · and on a Yaci devnet in tests</text>
 <g transform="rotate(2.5 424 844)">
 <g filter="url(#mandate-architecture-ink)" style="mix-blend-mode:multiply">
 <rect x="332.0" y="815.0" width="184" height="58" rx="6" fill="none" stroke="#1F6B57" stroke-width="2.4"/>
 <rect x="336.0" y="819.0" width="176" height="50" rx="4" fill="none" stroke="#1F6B57" stroke-width="1"/>
 <text x="424" y="848" font-family="'Bodoni Moda', Didot, 'Bodoni 72', serif" font-size="26" font-weight="800" fill="#1F6B57" text-anchor="middle" letter-spacing="0.14em">SETTLED</text>
 </g>
-<text x="424" y="866" font-family="'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#1F6B57" text-anchor="middle" letter-spacing="0.04em">ON A YACI DEVNET</text>
+<text x="424" y="866" font-family="'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="600" fill="#1F6B57" text-anchor="middle" letter-spacing="0.04em">ON PREPROD</text>
 </g>
 <rect x="584" y="724" width="512" height="240" rx="6" fill="#F7F3E8" stroke="rgba(27,42,58,0.3)" stroke-width="1"/>
 <rect x="584" y="724" width="512" height="4" rx="2" fill="#A8321F"/>
@@ -244,7 +244,7 @@
 <line x1="824" y1="1037" x2="824" y2="1051" stroke="#A8321F" stroke-width="3"/>
 <path d="M 830,1040 l 7,7 M 837,1040 l -7,7" stroke="#A8321F" stroke-width="1.4"/>
 <text x="846" y="1048" font-family="'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="400" fill="#1B2A3A" text-anchor="start">refused at script evaluation</text>
-<text x="32" y="1082" font-family="'IBM Plex Mono', Menlo, monospace" font-size="10.5" font-weight="400" fill="#575A55" text-anchor="start">Runs: just test (Aiken + Yaci devnet e2e) · just demo (devnet) · just demo --preprod-eval (preprod's script evaluator via Koios, nothing submitted) · just frontend</text>
+<text x="32" y="1082" font-family="'IBM Plex Mono', Menlo, monospace" font-size="10.5" font-weight="400" fill="#575A55" text-anchor="start">Runs: just test (Aiken + Yaci devnet e2e) · just demo (devnet) · just demo --preprod (submitted to preprod) · just demo --preprod-eval (evaluator only) · just frontend</text>
 </svg>
   </div>
   <h2>Where each box lives</h2>
@@ -258,13 +258,13 @@
       <tr><td>Settings #1 (wallet config: agent, 1 of 1)</td><td>library reference <code>settings</code> validator, launched in <code>off-chain/src/mandate/settings.ts</code></td><td>contracts-library-aiken v0.1.0</td></tr>
       <tr><td>Agent: planner, critic</td><td><code>off-chain/src/agent/planner.ts</code>, <code>off-chain/src/agent/critic.ts</code>, <code>off-chain/src/agent/txview.ts</code></td><td>new</td></tr>
       <tr><td>Owner, guardian and agent keys; launch order</td><td><code>off-chain/src/demo/deploy.ts</code></td><td>new</td></tr>
-      <tr><td>INV-1042, INV-1043</td><td><code>off-chain/fixtures/invoices.json</code>; amounts as run: <code>docs/preprod-eval-demo-log.json</code></td><td>new</td></tr>
+      <tr><td>INV-1042, INV-1043</td><td><code>off-chain/fixtures/invoices.json</code>; amounts as run: <code>docs/preprod-demo-log.json</code></td><td>new</td></tr>
       <tr><td>Invariants I3, I4, I6, I7, I10, I11</td><td><code>spec/mandate.md</code>; the tests for each in <code>docs/INVARIANTS.md</code></td><td>new</td></tr>
     </tbody>
   </table>
-  <p class="note">The settled payment is a Yaci devnet transaction (<code>just test</code>, <code>just demo</code>). On preprod the same
-  scenario is checked by preprod's own script evaluator via Koios, and nothing is submitted
-  (<code>just demo --preprod-eval</code>, <code>docs/PREPROD-EVALUATION.md</code>). The owner is the wallet admin and can
+  <p class="note">The settled payment is a preprod transaction (<code>just demo --preprod</code>, <code>docs/DEPLOYMENTS.md</code>,
+  <code>docs/REJECTIONS.md</code>); <code>just test</code> and <code>just demo</code> run the same scenario on a Yaci devnet, and
+  <code>just demo --preprod-eval</code> re-checks it against preprod's script evaluator without submitting. The owner is the wallet admin and can
   replace the spender set or close the wallet: the threat model is a compromised agent or guardian, not the owner
   (<code>spec/mandate.md</code>, Limits).</p>
 </main>
