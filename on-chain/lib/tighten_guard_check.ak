@@ -27,6 +27,9 @@ use mandate_settings.{Invalid, MandatePolicy, Valid, parse_policy, stricter}
 pub type Refusal {
   /// Neither the owner nor the guardian signed.
   NotSigned
+  /// Guardian path, but no Settings input is spent: nothing to check, so
+  /// nothing is approved (the guard is never a bare guardian signature).
+  NoSettingsInput
   /// A Settings input has no continuation (a Close burns the NFT).
   SettingsClosed
   /// A Settings input or its continuation has no readable `SettingsDatum`,
@@ -47,6 +50,7 @@ pub type Refusal {
 pub fn message(refusal: Refusal) -> String {
   when refusal is {
     NotSigned -> @"guard: neither the owner nor the guardian signed"
+    NoSettingsInput -> @"guard: no Settings input to check"
     SettingsClosed -> @"guard: the guardian may not close Settings"
     SettingsUnreadable -> @"guard: Settings datum unreadable"
     NoProposal -> @"guard: no pending proposal"
@@ -163,7 +167,8 @@ fn check_settings_input(
 }
 
 /// I10: `None` = approve. The owner's signature approves anything; otherwise
-/// the guardian must sign and every Settings input must be tightened.
+/// the guardian must sign, at least one Settings input must be spent, and
+/// every Settings input must be tightened.
 pub fn refusal(
   self: Transaction,
   guardian: VerificationKeyHash,
@@ -175,20 +180,26 @@ pub fn refusal(
   } else if !list.has(self.extra_signatories, guardian) {
     Some(NotSigned)
   } else {
-    list.foldl(
+    let settings_inputs = list.filter(
       self.inputs,
-      None,
-      fn(input, found) {
-        when found is {
-          Some(_) -> found
-          None ->
-            when settings_policy_of(input, token_name) is {
-              None -> None
-              Some(p) ->
-                check_settings_input(input, p, token_name, self.outputs)
-            }
-        }
-      },
+      fn(input) { settings_policy_of(input, token_name) != None },
     )
+    if list.is_empty(settings_inputs) {
+      Some(NoSettingsInput)
+    } else {
+      list.foldl(
+        settings_inputs,
+        None,
+        fn(input, found) {
+          when found is {
+            Some(_) -> found
+            None -> {
+              expect Some(p) = settings_policy_of(input, token_name)
+              check_settings_input(input, p, token_name, self.outputs)
+            }
+          }
+        },
+      )
+    }
   }
 }

@@ -4,6 +4,7 @@
 //// proposal, a fee input); each refusal has a `pass_*` twin that differs only
 //// in the one field the refusal names. `fail_*` tests run the validator.
 
+use aiken/collection/list
 use aiken/interval
 use cardano/address.{Script, from_script}
 use cardano/certificate.{
@@ -23,8 +24,8 @@ use mandate_fixtures.{
 use mandate_settings.{MandatePolicy}
 use tighten_guard
 use tighten_guard_check.{
-  Loosens, NoProposal, NotSigned, PendingMalformed, ProposalMalformed,
-  SettingsClosed, SettingsUnreadable, refusal,
+  Loosens, NoProposal, NoSettingsInput, NotSigned, PendingMalformed,
+  ProposalMalformed, SettingsClosed, SettingsUnreadable, refusal,
 }
 
 const guard_hash = #"0000000000000000000000000000000000000000000000000000000a"
@@ -196,17 +197,22 @@ test reason_guardian_malformed_current() {
   ) == Some(SettingsUnreadable)
 }
 
-// With no Settings input there is nothing to protect: the guard's approval
-// only matters as the `propose_auth` of a Settings spend, which is an input.
-test pass_guardian_without_settings_input() {
+// With no Settings input there is nothing to check, so the guardian path
+// approves nothing: the guard's credential is never a bare guardian signature
+// that another script naming it as an authorizer could rely on.
+fn guardian_without_settings_input() -> Transaction {
   let tx = propose_tx(base(), default_policy(), guardian_key)
   expect [_, fee] = tx.inputs
+  Transaction { ..tx, inputs: [fee], outputs: [pay(agent(), 9 * ada)] }
+}
+
+test reason_guardian_without_settings_input() {
   refusal(
-    Transaction { ..tx, inputs: [fee], outputs: [pay(agent(), 9 * ada)] },
+    guardian_without_settings_input(),
     guardian_key,
     owner_key,
     settings_token,
-  ) == None
+  ) == Some(NoSettingsInput)
 }
 
 test reason_guardian_cannot_close() {
@@ -287,6 +293,39 @@ test reason_decoy_settings_cannot_launder() {
   refusal(tx, guardian_key, owner_key, settings_token) == Some(Loosens)
 }
 
+// Input order carries no weight: the decoy sorting AFTER the real Settings
+// launders nothing either (each Settings input is checked, the first refusal
+// stands).
+fn with_decoy_last(tx: Transaction, decoy_next: MandatePolicy) -> Transaction {
+  let decoy = settings_input_with(
+    settings_output_at(
+      from_script(lookalike_policy),
+      lookalike_policy,
+      as_data(base()),
+    ),
+  )
+  let decoy_after = SettingsDatum {
+    ..base(),
+    next: Some(as_setting(decoy_next)),
+    next_apply: Some(now + window + 10_000),
+  }
+  Transaction {
+    ..tx,
+    inputs: list.concat(tx.inputs, [decoy]),
+    outputs: list.concat(tx.outputs, [continuation(decoy, decoy_after)]),
+  }
+}
+
+test reason_decoy_settings_after_real_cannot_launder() {
+  let tx = propose_tx(
+    base(),
+    with_cap(default_policy(), 100 * ada),
+    guardian_key,
+  )
+    |> with_decoy_last(with_cap(default_policy(), 1 * ada))
+  refusal(tx, guardian_key, owner_key, settings_token) == Some(Loosens)
+}
+
 test pass_decoy_twin_both_tightened() {
   let tx = propose_tx(
     base(),
@@ -345,6 +384,10 @@ test fail_validator_guardian_loosens() fail {
 
 test fail_validator_unsigned() fail {
   withdraw(propose_tx(base(), with_cap(default_policy(), 10 * ada), agent_key))
+}
+
+test fail_validator_guardian_without_settings_input() fail {
+  withdraw(guardian_without_settings_input())
 }
 
 fn publish(certificate) -> Bool {
