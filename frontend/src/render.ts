@@ -167,7 +167,7 @@ function cheque(v: View): string {
     if (next.recipientKeyHashes.join() !== cur.recipientKeyHashes.join()) changes.push(`${next.recipientKeyHashes.length} allow-listed payee(s)`);
     const binds = pendingTighter || Number(next.expiresAt) < Number(cur.expiresAt) ? "binds now: the rule enforces the stricter of the two" : "a loosening waits for Apply";
     const apply = m.nextApply ? ` · owner may apply after <time datetime="${new Date(m.nextApply).toISOString()}">${esc(stamp(m.nextApply))}</time>${m.live ? ` <span class="countdown" data-countdown="${m.nextApply}"></span>` : ""}` : "";
-    pencil.push(`<p class="pencil"><span class="pencil__k">Proposed</span> ${esc(changes.join(" · ") || "no change")} — ${esc(binds)}${apply}</p>`);
+    pencil.push(`<p class="pencil"><span class="pencil__k">${m.live ? "Proposed" : "Pending at the end of the run"}</span> ${esc(changes.join(" · ") || "no change")} — ${esc(binds)}${apply}</p>`);
   }
   const allow = cur.recipientKeyHashes.length ? cur.recipientKeyHashes.map((k) => chip(v, k)).join("") : `<span class="muted">nobody: the allow-list is empty</span>`;
   const when = m.live ? `Read from the chain <time datetime="${esc(m.at)}">${esc(stamp(m.at))}</time> <span class="livedot">live</span>` : `As the run left it, <time datetime="${esc(m.at)}">${esc(stamp(m.at))}</time>`;
@@ -184,20 +184,20 @@ function cheque(v: View): string {
     <header class="cheque__head">
       <p class="cheque__bank"><span class="eyebrow">ContractsLibrary Smart Wallet</span><span id="cheque-title" class="cheque__name">Mandate</span></p>
       <p class="cheque__when">${when}</p>
+      ${voided ? `<div class="cheque__void">${stampEl("void", "Void", `frozen ${stamp(Number(effExpiry))}`)}</div>` : ""}
     </header>
     <div class="cheque__lines">
       <div class="cline"><span class="cline__label">Pay only to</span><span class="cline__fill cline__fill--chips">${allow}</span></div>
       <div class="cline cline--amount"><span class="cline__label">Not exceeding</span><span class="cline__fill"><span class="inwords">${esc(adaInWords(effCap))}</span> <span class="muted">per payment</span></span>${amount}</div>
-      <div class="cline"><span class="cline__label">Void after</span><span class="cline__fill"><time datetime="${new Date(Number(cur.expiresAt)).toISOString()}">${esc(stamp(Number(cur.expiresAt)))}</time>${v.ids?.applyDelayMs ? ` <span class="muted">· changes apply ${esc(duration(v.ids.applyDelayMs))} after a proposal</span>` : ""}</span></div>
+      <div class="cline"><span class="cline__label">Void after</span><span class="cline__fill">${effExpiry !== cur.expiresAt ? `<s class="struck-text">${esc(stamp(Number(cur.expiresAt)))}</s> ` : ""}<time datetime="${new Date(Number(effExpiry)).toISOString()}">${esc(stamp(Number(effExpiry)))}</time>${v.ids?.applyDelayMs ? ` <span class="muted">· changes apply ${esc(duration(v.ids.applyDelayMs))} after a proposal</span>` : ""}</span></div>
       ${pencil.join("")}
     </div>
     <aside class="cheque__balance" aria-label="Wallet balance">
       ${rosette(seed)}
-      <p class="balance__k">Balance</p>
+      <p class="balance__k">${v.network === "preprod-eval" ? "Balance · evaluation ledger" : "Balance"}</p>
       <p class="balance__v"><span class="balance__n">${esc(ada(m.walletLovelace))}</span><span class="balance__u">ADA</span></p>
       <p class="balance__l data">${esc(lovelace(m.walletLovelace))} lovelace</p>
     </aside>
-    ${voided ? `<div class="cheque__void" aria-label="Mandate void">${stampEl("void", "Void", `frozen ${stamp(Number(effExpiry))}`)}</div>` : ""}
     <footer class="cheque__micr">
       ${micr.map(([k, val, url]) => `<span class="micr"><span class="micr__k">${k}</span>${hashRef(val, `${k} ${k === "wallet" ? "address" : "hash"}`, url, k === "wallet" ? 14 : 8, k === "wallet" ? 6 : 4)}</span>`).join('<span class="micr__sep" aria-hidden="true">⑈</span>')}
     </footer>
@@ -222,10 +222,17 @@ function slip(v: View, b: Beat, side: "left" | "right"): string {
   </article>`;
 }
 
-function pair(v: View): string {
+/** The signature pair: the first payment that went through and the memo-driven drain attempt. */
+function pairBeats(v: View): { settled?: Beat; attack?: Beat } {
   const beats = v.log?.beats ?? [];
-  const settled = beats.find((b) => b.kind === "settled");
-  const attack = beats.find((b) => b.kind === "flagged+refused" && b.plan?.source === "memo") ?? beats.find((b) => b.kind === "flagged+refused");
+  return {
+    settled: beats.find((b) => b.kind === "settled"),
+    attack: beats.find((b) => b.kind === "flagged+refused" && b.plan?.source === "memo") ?? beats.find((b) => b.kind === "flagged+refused"),
+  };
+}
+
+function pair(v: View): string {
+  const { settled, attack } = pairBeats(v);
   if (!settled || !attack) return "";
   const passWord = v.network === "preprod-eval" ? "passes preprod's evaluator" : "settles";
   return `
@@ -247,6 +254,8 @@ function ledger(v: View): string {
   const beats = v.log?.beats ?? [];
   const payments = beats.filter((b) => PAYMENT_KINDS.has(b.kind));
   if (payments.length === 0) return "";
+  const { settled: pairSettled, attack: pairAttack } = pairBeats(v);
+  const inPair = (b: Beat) => pairSettled && pairAttack && (b === pairSettled || b === pairAttack);
   const rows = payments
     .filter((b) => b.kind !== "control-passes")
     .reverse()
@@ -257,16 +266,16 @@ function ledger(v: View): string {
         : "";
       return `
     <li class="row row--${b.kind === "settled" ? "ok" : "no"}">
-      <span class="row__n" aria-label="step">${b.n}</span>
-      <time class="row__t data" datetime="${esc(b.at)}">${esc(clock(b.at))}</time>
+      <span class="row__n"><span class="vh">step </span>${b.n}</span>
+      <time class="row__t" datetime="${esc(b.at)}">${esc(clock(b.at))}</time>
       <div class="row__what">
         <p class="row__inv">${esc(b.invoice ?? b.title)}</p>
         ${b.memo ? memoHtml(v, b.memo) : ""}
       </div>
       <p class="row__amt"><span class="row__n2">${esc(amountOf(b))}</span> <span class="row__u">ADA</span></p>
-      <div class="row__to">${(b.plan?.pays ?? []).map((p) => `<span class="row__pay"><span class="muted">${esc(ada(p.lovelace))} ADA to</span> ${payee(v, p.address)}</span>`).join("")}</div>
+      <div class="row__to">${(b.plan?.pays ?? []).map((p, _i, all) => `<span class="row__pay">${all.length > 1 ? `<span class="muted">${esc(ada(p.lovelace))} ADA to</span> ` : ""}${payee(v, p.address)}</span>`).join("")}</div>
       <div class="row__stamp">${paymentStamp(v, b)}</div>
-      <div class="row__notes">${planNote(b)}${criticNote(b)}${controlHtml}${b.kind === "settled" ? txLine(v, b) + costLine(v, b) : carbon(v, b)}</div>
+      <div class="row__notes">${inPair(b) ? `<p class="margin margin--above">Planner, Critic and ${b.kind === "settled" ? "transaction" : "evaluator result"}: shown in full above.</p>${controlHtml}${b.kind === "settled" ? costLine(v, b) : ""}` : `${planNote(b)}${criticNote(b)}${controlHtml}${b.kind === "settled" ? txLine(v, b) + costLine(v, b) : carbon(v, b)}`}</div>
     </li>`;
     })
     .join("");
@@ -275,7 +284,7 @@ function ledger(v: View): string {
   <header class="section-head">
     <p class="eyebrow">Counterfoil</p>
     <h2 id="ledger-title">Every payment the agent attempted, newest first</h2>
-    <p class="lede">${int(payments.filter((b) => b.kind === "settled").length)} ${v.network === "preprod-eval" ? "passed" : "settled"}, ${int(payments.filter((b) => b.kind === "flagged+refused").length)} refused by the rule. A refused transaction never reaches a block: its row shows what the evaluator returned.</p>
+    <p class="lede">${int(payments.filter((b) => b.kind === "settled").length)} ${v.network === "preprod-eval" ? "passed" : "settled"}, ${int(payments.filter((b) => b.kind === "flagged+refused").length)} refused by the rule. A refused transaction never reaches a block: its row shows what the evaluator returned. Codes such as I3 (per-payment cap) or I4 (funds reach only allowed payees) name the rule's invariants in <code>docs/INVARIANTS.md</code>.</p>
   </header>
   <ol class="rows" reversed>${rows}</ol>
 </section>`;
@@ -366,7 +375,7 @@ function capChart(v: View): string {
   <figure class="capchart">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="capchart-t capchart-d">
       <title id="capchart-t">Effective per-payment cap and every attempted payment, in run order</title>
-      <desc id="capchart-d">The cap starts at ${esc(ada(firstCap))} ADA and ends at ${esc(ada(lastCap))} ADA; it drops at the guardian's proposal, before the owner applies it. Green dots settled, red dots were refused.</desc>
+      <desc id="capchart-d">The cap starts at ${esc(ada(firstCap))} ADA and ends at ${esc(ada(lastCap))} ADA; it drops at the guardian's proposal, before the owner applies it. Green dots ${v.network === "preprod-eval" ? "passed preprod's evaluator" : "settled"}, red dots were refused.</desc>
       ${ticks}
       <path class="capline" d="${path}"/>
       <text class="caplabel" x="${W - R}" y="${(ys(lastCap) - 10).toFixed(1)}" text-anchor="end">effective cap ${esc(ada(lastCap))} ADA</text>
@@ -375,7 +384,17 @@ function capChart(v: View): string {
       <text class="axis" x="${L - 10}" y="${T - 22}" text-anchor="end">ADA</text>
     </svg>
     <figcaption>Every attempted payment against the cap the rule enforced at that moment. Red dots under the line were refused for another reason: payee or expiry.</figcaption>
-  </figure>`;
+  </figure>${capMini(v, beats, caps)}`;
+}
+
+/** Narrow screens: the same fact as the chart, as one line with two figures. */
+function capMini(v: View, beats: Beat[], caps: bigint[]): string {
+  const drop = caps.findIndex((c, i) => i > 0 && c < caps[i - 1]!);
+  if (drop < 1) return "";
+  const propose = beats[drop]!;
+  const apply = beats.slice(drop).find((b) => b.kind === "apply");
+  return `
+  <p class="capmini"><span class="capmini__from"><s>${esc(ada(caps[drop - 1]!))}</s></span><span class="capmini__arrow" aria-hidden="true">→</span><span class="capmini__to">${esc(ada(caps[drop]!))} <small>ADA</small></span><span class="capmini__txt">The effective cap drops at the guardian's proposal (step ${propose.n})${apply ? `, before the owner applies it (step ${apply.n})` : ""}.</span></p>`;
 }
 
 function governance(v: View): string {
@@ -389,7 +408,7 @@ function governance(v: View): string {
 <section class="gov" aria-labelledby="gov-title">
   <header class="section-head">
     <p class="eyebrow">Governance strip · Settings propose → apply</p>
-    <h2 id="gov-title">The guardian tightens. The chain enforces it before the owner applies.</h2>
+    <h2 id="gov-title">The guardian tightens. The rule enforces it before the owner applies.</h2>
     <p class="lede">Mandate Settings change in two steps: the guardian proposes, the owner applies after a delay. The rule always enforces the stricter of the current policy and a pending one, so a tightening binds at Propose and a loosening waits for Apply. The agent cannot propose for itself.</p>
   </header>
   ${capChart(v)}
@@ -407,7 +426,7 @@ function receipts(v: View): string {
   const items: [string, string, string][] = [];
   items.push([`${int(log.agreement.agreed)} / ${int(log.agreement.checked)}`, "Critic = node", "candidates where the Critic's verdict matched the node's own script evaluation"]);
   if (rule && log.limits) items.push([pct(rule.mem, log.limits.maxTxExMem), "of the tx memory limit", `the rule's execution in one payment: ${int(rule.mem)} mem, ${int(rule.steps)} steps (limit ${int(log.limits.maxTxExMem)} mem)`]);
-  if (pay?.cost) items.push([`${ada(pay.cost.feeLovelace)} ADA`, "payment fee", `${int(pay.cost.sizeBytes)} B transaction, wallet spend + rule withdrawal`]);
+  if (pay?.cost) items.push([`${ada(pay.cost.feeLovelace)} ADA`, log.network === "preprod-eval" ? "payment fee (computed, not paid)" : "payment fee", `${int(pay.cost.sizeBytes)} B transaction, wallet spend + rule withdrawal`]);
   const ruleBytes = log.deployment.scriptBytes.settings_bound_limit;
   if (ruleBytes) items.push([`${int(ruleBytes)} B`, "settings_bound_limit", "the custom rule, parameters applied (flat-encoded program)"]);
   if (log.wallClockSeconds) items.push([`${log.wallClockSeconds} s`, "whole run", `${int(log.beats.length)} steps, ${log.network === "preprod-eval" ? "each evaluated by preprod" : "each submitted or evaluated"}`]);
@@ -457,10 +476,7 @@ just demo --preprod</code></pre>
   }
   const parts: string[] = [];
   if (v.network === "preprod-eval") {
-    parts.push(
-      `<strong>Recorded through preprod's own script evaluator.</strong> Every transaction of the deploy and the demo was built against preprod's protocol parameters and evaluated by preprod (Ogmios via Koios, keyless) over an in-memory ledger. None was submitted, so there are no transaction hashes, and PASSED is not SETTLED. Details: <code>docs/PREPROD-EVALUATION.md</code>.`,
-    );
-    if (!v.available.preprod.has) parts.push(`The preprod deployment itself waits on test ADA.`);
+    return `<aside class="notice" role="note"><details><summary><strong>Recorded through preprod's own script evaluator.</strong> Nothing was submitted: no transaction hashes, and PASSED is not SETTLED.</summary><p>Every transaction of the deploy and the demo was built against preprod's protocol parameters and evaluated by preprod (Ogmios via Koios, keyless) over an in-memory ledger; balances and fees on this tab belong to that ledger. Details: <code>docs/PREPROD-EVALUATION.md</code>.${v.available.preprod.has ? "" : " The preprod deployment itself waits on test ADA."}</p></details></aside>`;
   } else if (v.network === "devnet") {
     parts.push(
       v.source.kind === "live"
@@ -494,8 +510,8 @@ function masthead(v: View): string {
   return `
 <header class="mast">
   <div class="mast__brand">
-    <p class="mast__word">Mandate</p>
-    <p class="mast__tag">An AI agent pays from a Cardano smart wallet, but only inside a mandate the chain enforces and a guardian can tighten.</p>
+    <h1 class="mast__word">Mandate</h1>
+    <p class="mast__tag">An AI agent pays from a Cardano smart wallet, but only inside a mandate its spending rule enforces and a guardian can tighten.</p>
   </div>
   <nav class="tabs" aria-label="Network">${tabs}</nav>
   <p class="mast__src" id="source" data-live-region><span class="srcdot srcdot--${v.source.kind}" aria-hidden="true"></span><span>${src}</span></p>
@@ -504,6 +520,7 @@ function masthead(v: View): string {
 
 const INK_FILTER = `<svg class="defs" aria-hidden="true" focusable="false"><defs>
 <filter id="ink" x="-10%" y="-20%" width="120%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G" result="d"/><feTurbulence type="fractalNoise" baseFrequency="0.35" numOctaves="1" seed="3" result="m"/><feColorMatrix in="m" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.7 1.6" result="holes"/><feComposite in="d" in2="holes" operator="in"/></filter>
+<filter id="ink-soft" x="-10%" y="-20%" width="120%" height="140%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.2" xChannelSelector="R" yChannelSelector="G"/></filter>
 </defs></svg>`;
 
 export function renderMain(v: View): string {
