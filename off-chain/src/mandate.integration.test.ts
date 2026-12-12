@@ -667,4 +667,22 @@ const s2View = async () =>
     );
     expect(over.scriptLogs).toContain(R.overCap);
   }, 300_000);
+
+  it("liveness note: with no depositors configured, any key can Deposit into the wallet (value only grows)", async () => {
+    // docs/INVARIANTS.md "Liveness only": the library's Deposit needs no
+    // signature when `depositors` is empty. A key that is neither owner nor
+    // member adds 1 ADA; the wallet keeps its NFT and datum, and the agent's
+    // next payment is simply built against the new UTxO.
+    await ctx.provider.addressTopup(ctx.attacker.address, "20");
+    for (let i = 0; (await ctx.provider.fetchAddressUTxOs(ctx.attacker.address)).length === 0; i++) {
+      if (i > 60) throw new Error("devnet faucet did not fund the attacker key");
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    const before = lovelaceOf(await requireWalletUtxo(ctx.provider, ctx.wallet));
+    const dep = await depositToWallet({ provider: ctx.provider, network: ctx.network, payer: ctx.attacker.w, wallet: ctx.wallet, lovelace: 1n * ADA });
+    await waitForTx(ctx.provider, await submit(dep, "a non-member key deposits 1 ADA into the wallet"), ctx.wallet.address);
+    expect(lovelaceOf(await requireWalletUtxo(ctx.provider, ctx.wallet))).toBe(before + 1n * ADA);
+    const ok = await pay(ctx.merchant.address, 8n * ADA);
+    await waitForTx(ctx.provider, await submit(ok, "PASS 8 ADA after the third-party deposit"), ctx.merchant.address);
+  }, 180_000);
 });

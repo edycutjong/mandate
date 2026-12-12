@@ -19,8 +19,8 @@ deployment below, whose mints and stake registration were applied.
 
 **What this is not:** settlement. Nothing was submitted, no block holds these transactions, and no hash from this run
 resolves on an explorer. Consensus and the ledger rules not listed above (e.g. min-ADA per output, script data hash,
-native scripts) were not checked. On-chain evidence is the funded `just demo --preprod` run (`docs/DEPLOYMENTS.md`,
-`docs/REJECTIONS.md`) when present.
+native scripts) were not checked. On-chain evidence is the funded `just demo --preprod` run, which writes `docs/DEPLOYMENTS.md`
+and `docs/REJECTIONS.md`; neither exists until that run has happened.
 
 Protocol parameters read from preprod (epoch 331): fee 44 lovelace/B + 155,381, max tx 16,384 B,
 max execution units per tx 17,500,000 memory / 10,000,000,000 steps.
