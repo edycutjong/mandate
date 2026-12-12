@@ -59,8 +59,19 @@ koios-eval-check: build-on-chain
 measure *ARGS:
     @just -f off-chain/Justfile measure {{ARGS}}
 
+# --- Frontend (the Mandate dashboard) ---
+
+# Dashboard on http://127.0.0.1:5173: preprod live via Koios (keyless) or Blockfrost, plus the recorded runs. Config: frontend/.env.example
+frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · Mandate dashboard{{NORMAL}}'
+    @just -f frontend/Justfile dev
+
+build-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · typechecking · dashboard{{NORMAL}}'
+    @just -f frontend/Justfile build
+
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run

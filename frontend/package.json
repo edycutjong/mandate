@@ -1,0 +1,6 @@
+{
+  "name": "mandate-frontend",
+  "private": true,
+  "description": "The Mandate dashboard. No dependencies of its own: it runs on the off-chain package's tsx and imports its sources.",
+  "type": "module"
+}

@@ -1,0 +1,19 @@
+# Frontend component: the Mandate dashboard (server-rendered, no build step).
+# Part of mandate. Reuses the off-chain package's decoders and providers, so it
+# installs the off-chain dependencies on first run.
+
+# Serve the dashboard on http://127.0.0.1:5173 (PORT / HOST / MANDATE_* in frontend/.env.local)
+dev:
+    @just -f ../off-chain/Justfile _install
+    @cd ../off-chain && npm run --silent bundle-blueprint >/dev/null
+    @../off-chain/node_modules/.bin/tsx src/server.ts
+
+# Typecheck the dashboard against the off-chain sources it imports
+build:
+    @just -f ../off-chain/Justfile _install
+    @cd ../off-chain && npm run --silent bundle-blueprint >/dev/null
+    @../off-chain/node_modules/.bin/tsc -p tsconfig.json
+
+# Render tests (offline; also run by `just test` through the off-chain suite)
+test:
+    @cd ../off-chain && npx vitest run ../frontend/src
