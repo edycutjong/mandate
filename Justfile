@@ -47,6 +47,10 @@ deploy-preprod: build-on-chain
 eval-agents:
     @just -f off-chain/Justfile eval-agents
 
+# Preprod tip and the tADA balance of each role key (addresses only, never keys)
+preprod-check:
+    @just -f off-chain/Justfile preprod-check
+
 # Script sizes, fees and execution units from the latest demo log (--preprod for the preprod run)
 measure *ARGS:
     @just -f off-chain/Justfile measure {{ARGS}}
