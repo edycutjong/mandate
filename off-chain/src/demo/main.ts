@@ -348,6 +348,7 @@ async function preprodEvaluationMarkdown(
     "",
     "## Deployment",
     "",
+    "Every step below passed preprod's evaluator and the phase-1 checks and was applied to the evaluation ledger.",
     "Budgets are what preprod's evaluator measured (memory / cpu steps) for each redeemer.",
     "",
     "| # | Step | Preprod evaluator: redeemer memory / cpu | Size, fee |",

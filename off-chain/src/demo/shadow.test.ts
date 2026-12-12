@@ -387,6 +387,21 @@ describe("evaluation ledger (preprod-eval)", () => {
       expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/deregistration of the unregistered/);
     });
 
+    it("refuses a witnessed script certificate with no redeemer", async () => {
+      const ledger = registeredLedger();
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) => {
+        const cert = cst.Certificate.fromCore({
+          __typename: "UnRegistrationCertificate",
+          stakeCredential: { type: 1, hash: ruleHash },
+          deposit: 2_000_000n,
+        } as never);
+        const certs = cst.CborSet.fromCore([], cst.Certificate.fromCore);
+        certs.setValues([cert]);
+        body.setCerts(certs);
+      });
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/script certificate 0 has no redeemer/);
+    });
+
     it("refuses when the evaluator returns no budget for a redeemer", async () => {
       const ledger = ledgerWith(passing, { collateralPercent: 0 });
       ledger.seed(alice.address, 20n * ADA, "alice");
