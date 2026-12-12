@@ -68,7 +68,7 @@ just frontend     # dashboard on http://127.0.0.1:5173 (preprod live via Koios, 
 
 `just frontend` needs no key; copy [`frontend/.env.example`](frontend/.env.example) to `frontend/.env.local` to choose a provider (Koios keyless by default, Blockfrost optional). `CARDANO_INIT_REQUIRE_DEVNET=1 just test` turns a missing devnet into a failure instead of a skip.
 
-Measured on the author's machine (macOS arm64, 2026-12-12): `CARDANO_INIT_REQUIRE_DEVNET=1 just test` exit 0 in 222 s; 189 Aiken checks and 109 vitest tests passed, 0 failed. Breakdown: [`docs/TEST-RESULTS.md`](docs/TEST-RESULTS.md).
+Measured on the author's machine (macOS arm64, 2026-12-12): `CARDANO_INIT_REQUIRE_DEVNET=1 just test` exit 0 in 222 s; 193 Aiken checks and 111 vitest tests passed, 0 failed. Breakdown: [`docs/TEST-RESULTS.md`](docs/TEST-RESULTS.md).
 
 ## The demo, step by step
 
@@ -94,7 +94,7 @@ The target network is **preprod** (`CARDANO_NETWORK=preprod` in [`.env`](.env)).
 | Script | Unparameterised hash / policy ID | Size (verbose traces) |
 |---|---|---|
 | `settings_bound_limit` (withdraw-0 rule) | `1ab58ba4937d200e305cc633eb8f6272afba95f4c9baec667c41d596` | 6,598 B |
-| `tighten_guard` (Settings `propose_auth`) | `cac93c21b6f53af3060f83329fa706e512be493af92f935715676219` | 3,124 B |
+| `tighten_guard` (Settings `propose_auth`) | `1c1c13007ef7e17e74867528ab1dbc6d73c0391774c6ed6a8f1360df` | 3,299 B |
 
 When the deployer is funded, `just deploy-preprod` and `just demo --preprod` write the script addresses, policy IDs and transaction hashes to `docs/DEPLOYMENTS.md` and the refusals to `docs/REJECTIONS.md`; those files do not exist until that run has happened. `just preprod-check` prints the Koios tip and each role's tADA balance (addresses only). Testnet keys live in `~/.config/cardano/preprod-<role>.env`, never in this repository.
 

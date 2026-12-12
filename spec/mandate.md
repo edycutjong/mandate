@@ -88,7 +88,7 @@ The rule rejects a spend with the first violated invariant as its trace
 
 | # | Invariant | Trace on violation |
 |---|---|---|
-| I1 | The policy is read only from a **reference input** holding the Settings NFT (exactly one, nothing else under that policy) at `Script(settings_policy)`. On stock Settings the NFT cannot sit elsewhere, so the address check is defence in depth. | `no Mandate Settings reference input` / `Settings NFT outside the Settings address` / `Settings datum unreadable` |
+| I1 | The policy is read only from a **reference input** holding the Settings NFT (`has_nft_strict`: exactly one unit, and no other native asset at all) at `Script(settings_policy)`. On stock Settings the NFT cannot sit elsewhere, so the address check is defence in depth. | `no Mandate Settings reference input` / `Settings NFT outside the Settings address` / `Settings datum unreadable` |
 | I2 | Fail closed on schema: `current` (and a pending `next`) decode as `MandateSettings`; cap > 0; 1 to 8 allow-listed addresses, each with a key payment credential (a payout to a script address under a wrong datum would be stranded). | `Settings policy malformed or out of bounds` |
 | I3 | Net lovelace leaving the wallet (Σ wallet inputs − Σ wallet outputs, over every wallet UTxO of the tx) is `<=` the cap. Inclusive on purpose. A wallet UTxO = at the wallet credential **and** carrying the wallet NFT. | `payment exceeds the per-payment cap` |
 | I4 | Recipient conservation: Σ lovelace of outputs not at an allow-listed full address and not a wallet UTxO, plus the fee, `<=` Σ lovelace of the tx's inputs at **key** addresses (their owners must sign, so a compromised agent brings only its own). With I5 and the ledger's balance, allow-listed addresses receive at least what the wallet loses plus everything any script input releases, so two rules (a second wallet at another script hash, any unlockable script) can never share one payment. Reference inputs (no signature needed) and reward withdrawals never count as the agent's funds. | `wallet funds reach a non-allow-listed address` |
@@ -123,7 +123,12 @@ The rule rejects a spend with the first violated invariant as its trace
   capped payments, but only to allow-listed payees. The response is a freeze. For a cumulative bound, list the
   library's stock `lovelace_spending_period_limit` as a second spender: both
   must approve every spend (tested in Aiken and on a devnet, `docs/INVARIANTS.md`
-  "Stacking with the library's period limit"); the demo wallet does not.
+  "Stacking with the library's period limit"); the demo wallet does not. Until
+  the scripts are published as reference scripts, a stacked wallet's mint does
+  not fit with the deposit guard (18,824 B > 16,384 B), so a stacked wallet is
+  minted without it (`depositGuard: false`, explicit) and anyone can stuff it
+  with tokens until a spend no longer fits a transaction (`docs/INVARIANTS.md`,
+  "Token security"): the stacked composition is tested, not yet deployable.
 - A rogue guardian can still freeze spending (a past expiry or a smaller
   allow-list binds at once under I11): liveness, never theft. It cannot loosen,
   cannot propose a malformed policy and cannot undo a freeze (I10), and cannot

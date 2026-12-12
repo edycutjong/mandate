@@ -10,8 +10,8 @@ A10 and the A2 wrong-address and spent-not-referenced variants are covered in
 Aiken only.
 
 ```
-just test-on-chain                     # aiken check: 189 checks (113 rule + 12 governance + 33 tighten_guard + 10 stacked + 21 vulnerability classes)
-just -f on-chain/Justfile mutate       # 48 mutants, each weakening one invariant
+just test-on-chain                     # aiken check: 193 checks (113 rule + 12 governance + 35 tighten_guard + 10 stacked + 23 vulnerability classes)
+just -f on-chain/Justfile mutate       # 49 mutants, each weakening one invariant
 just test                              # the above, then 22 Yaci devnet e2e scenarios (off-chain/src/mandate.integration.test.ts)
 ```
 
@@ -57,7 +57,7 @@ the validator itself.
 | I7 expiry | `fail_unbounded_validity`, `reason_unbounded_validity`, `pass_upper_at_expiry`, `fail_upper_after_expiry`, `reason_upper_after_expiry`, `pass_exclusive_upper_one_after_expiry`, `fail_exclusive_upper_two_after_expiry`, `reason_exclusive_upper_two_after_expiry` |
 | I8 stateless registration, purpose dispatch | `pass_register_zero_data`, `fail_register_nonzero_data`, `fail_publish_delegation_certificate`, `pass_unregister_when_removed`, `fail_unregister_while_still_listed`, `fail_withdraw_data_changed`, `fail_withdraw_wrong_credential`, `fail_withdraw_key_credential`, `fail_wrong_purpose` |
 | I9 governed change (the library's key-auth checks; as deployed, propose_auth is the guard, see I10) | `pass_guardian_proposes_tightening`, `fail_agent_cannot_propose`, `fail_owner_cannot_propose`, `fail_propose_skips_apply_delay`, `pass_owner_applies_after_delay`, `fail_guardian_cannot_apply`, `fail_agent_cannot_apply`, `fail_owner_apply_before_delay`, `pass_owner_closes_settings`, `fail_agent_cannot_close_settings`, `fail_guardian_cannot_close_settings` |
-| I10 tighten-only guardian (`tighten_guard`) | `pass_guardian_tightens_cap`, `pass_guardian_keeps_cap_equal`, `pass_guardian_freezes`, `pass_guardian_drops_recipient`, `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_malformed_proposal`, `reason_guardian_empty_allow_list`, `reason_guardian_cannot_undo_pending_freeze`, `pass_guardian_overwrites_pending_with_tighter`, `reason_guardian_cannot_replace_malformed_pending`, `pass_owner_replaces_malformed_pending`, `reason_guardian_malformed_current`, `pass_guardian_without_settings_input`, `reason_guardian_cannot_close`, `reason_guardian_no_proposal`, `reason_guardian_unreadable_settings`, `reason_decoy_settings_cannot_launder`, `pass_decoy_twin_both_tightened`, `pass_owner_raises_cap`, `reason_agent_cannot_propose`, `pass_validator_guardian_tightens`, `fail_validator_guardian_loosens`, `fail_validator_unsigned`, `pass_publish_registers`, `fail_publish_unregisters`, `fail_publish_delegates`; as deployed (the library's `validate_propose` with `propose_auth = Script(tighten_guard)`, on the same transaction as the guard): `pass_deployed_guardian_tightens`, `reason_deployed_guardian_loosens_only_guard_refuses`, `pass_deployed_owner_loosens`, `fail_deployed_proposal_without_the_guard` |
+| I10 tighten-only guardian (`tighten_guard`) | `pass_guardian_tightens_cap`, `pass_guardian_keeps_cap_equal`, `pass_guardian_freezes`, `pass_guardian_drops_recipient`, `reason_guardian_raises_cap`, `reason_guardian_adds_recipient`, `reason_guardian_extends_expiry`, `reason_guardian_malformed_proposal`, `reason_guardian_empty_allow_list`, `reason_guardian_cannot_undo_pending_freeze`, `pass_guardian_overwrites_pending_with_tighter`, `reason_guardian_cannot_replace_malformed_pending`, `pass_owner_replaces_malformed_pending`, `reason_guardian_malformed_current`, `reason_guardian_without_settings_input`, `reason_guardian_cannot_close`, `reason_guardian_no_proposal`, `reason_guardian_unreadable_settings`, `reason_decoy_settings_cannot_launder`, `reason_decoy_settings_after_real_cannot_launder`, `pass_decoy_twin_both_tightened`, `pass_owner_raises_cap`, `reason_agent_cannot_propose`, `pass_validator_guardian_tightens`, `fail_validator_guardian_loosens`, `fail_validator_unsigned`, `fail_validator_guardian_without_settings_input`, `pass_publish_registers`, `fail_publish_unregisters`, `fail_publish_delegates`; as deployed (the library's `validate_propose` with `propose_auth = Script(tighten_guard)`, on the same transaction as the guard): `pass_deployed_guardian_tightens`, `reason_deployed_guardian_loosens_only_guard_refuses`, `pass_deployed_owner_loosens`, `fail_deployed_proposal_without_the_guard` |
 | I11 ratchet | `pass_no_pending_uses_current`, `fail_pending_tighter_cap_binds_now`, `reason_pending_tighter_cap_binds_now`, `pass_pending_looser_cap_ignored`, `reason_pending_looser_cap_ignored`, `fail_recipient_dropped_by_pending`, `fail_recipient_added_by_pending_not_yet`, `reason_recipient_added_by_pending_not_yet`, `fail_after_tighten`, `reason_after_tighten` (the same tightening once applied), `fail_freeze_by_pending_expiry`, `fail_malformed_pending_next`, `reason_zero_cap_pending_next`, `pass_shape_only_value_admitted_but_rule_fails_closed` |
 | Traces | `messages_distinct` (one trace per violation), `message_over_cap` (the text the e2e asserts) |
 
@@ -92,7 +92,7 @@ cases the invariant suite above did not already name; `SBL` is
 | Class | Case | How Mandate handles it | Tests (file:line) |
 |---|---|---|---|
 | Double satisfaction | one payee output counted by two scripts | I4 credits only KEY inputs as the agent's funds; I6 refuses every NFT-less input at the wallet credential; I3 sums every wallet UTxO | SBL:592 `reason_double_satisfaction_second_wallet`, SBL:635 `reason_cross_wallet_double_satisfaction`, SBL:551 `reason_decoy_wallet_address_input`; devnet e2e A1 |
-| Missing UTxO authentication | forged Settings | I1: the Settings NFT (policy AND name, exactly one, `has_nft_strict`) at the Settings validator's own address, read from a reference input | SBL:814 `reason_forged_settings_wrong_policy`, SBL:844 `reason_settings_not_authentic`, SBL:865 `reason_settings_spent_not_referenced` |
+| Missing UTxO authentication | forged Settings | I1: the Settings NFT (policy AND name, exactly one, no other native asset: `has_nft_strict`) at the Settings validator's own address, read from a reference input | SBL:814 `reason_forged_settings_wrong_policy`, SBL:844 `reason_settings_not_authentic`, SBL:865 `reason_settings_spent_not_referenced`, VC:401 `reason_settings_with_foreign_token` (the NFT plus any other native asset is not the Settings) |
 | Unchecked inputs: other token name | a token of the Settings policy under another name; another wallet's NFT of the same script | the lookup matches policy and name; a wallet UTxO needs this wallet's NFT | VC:95 `reason_settings_other_token_name`, VC:99 `fail_settings_other_token_name`, SBL:592 `reason_double_satisfaction_second_wallet` (wallet `wallet-b`) |
 | Unchecked inputs: arbitrary datum | malformed or unexpected Settings datum | I2 fails closed on any schema or bound defect | SBL:889 `reason_malformed_datum`, SBL:974 `reason_allowlist_over_8` |
 | Unchecked inputs: other redeemer | a redeemer value that selects a weaker path | the rule ignores its redeemer | VC:106 `pass_any_redeemer_same_verdict`, VC:111 `fail_any_redeemer_over_cap` |
@@ -102,14 +102,14 @@ cases the invariant suite above did not already name; `SBL` is
 | Time handling: considerations | "now" taken from the range; range length | not applicable: the rule never treats a bound as "now" and puts no limit on the range length; I7 only needs the latest valid moment to be at or before `expires_at`, which holds for any range that passes | (as above) |
 | Token security: value handling | tokens leave the wallet; part of a token amount is swapped out | I5: the wallet's non-ADA value is equal on both legs (full `Value` equality, not a policy set) | SBL:523 `reason_native_asset_leaves`, VC:259 `reason_foreign_dust_taken_out`, VC:264 `reason_foreign_dust_partly_taken_out` |
 | Token security: value normalization, zero quantities | a zero-quantity entry makes two equal values compare unequal (or the reverse) | both legs of I5 are built by the library's `sum_at_credential`, i.e. stdlib `assets.merge` from `assets.zero`, which drops entries that sum to zero (`dict_strategy.sum_if_non_zero`), so `==` compares normalized values | VC:264 `reason_foreign_dust_partly_taken_out` (a 1-unit difference is caught) |
-| Token security: dust / unbounded value | a third party stuffs the wallet UTxO with foreign tokens so the wallet core's Spend check no longer fits a transaction | the wallet's only depositor is the library's stock `asset_deposit_allow_list` with an EMPTY list: a deposit may add ADA, never a native asset. Measured why it matters (below). Dust that is already there rides along: the rule keeps approving | devnet e2e "deposit guard" (a 1,000-unit token deposit refused, only the guard fails at the node); VC:251 `pass_foreign_dust_rides_along`, VC:255 `reason_none_foreign_dust_rides_along`; VC:311 `measure_fixture_100_dust_tokens`, VC:315 `measure_rule_100_dust_tokens`, VC:319 `measure_core_100_dust_tokens` |
+| Token security: dust / unbounded value | a third party stuffs the wallet UTxO with foreign tokens so the wallet core's Spend check no longer fits a transaction | every wallet minted with the default `depositGuard` (the deploy and the demo wallet) has the library's stock `asset_deposit_allow_list` with an EMPTY list as its only depositor: a deposit may add ADA, never a native asset (a stacked wallet cannot carry it yet, see "Stacking"). Measured why it matters (below). Dust that is already there rides along: the rule keeps approving | devnet e2e "deposit guard" (a 1,000-unit token deposit refused, only the guard fails at the node); VC:251 `pass_foreign_dust_rides_along`, VC:255 `reason_none_foreign_dust_rides_along`; VC:311 `measure_fixture_100_dust_tokens`, VC:315 `measure_rule_100_dust_tokens`, VC:319 `measure_core_100_dust_tokens` |
 | Token security: infinite mint | an unbounded mint under a trusted policy | not applicable to the rule: Mandate mints nothing; the wallet NFT and the Settings NFT are the library's one-shot mints | none |
 | Staking and certificates | rule registered with state, delegated, or unregistered while listed; value leaves through deposits or donations | I8 (publish accepts only the stateless registration and the unregistration when the rule leaves the wallet); I5 refuses treasury donations, proposal and registration deposits | SBL:1172 `fail_register_nonzero_data`, SBL:1176 `fail_publish_delegation_certificate`, SBL:415 `reason_treasury_donation`, SBL:453 `reason_proposal_deposit`, SBL:475 `reason_registration_deposit` |
 | Staking: insufficient staking control | the continuation re-stakes the wallet to an attacker key | the rule identifies wallet UTxOs by payment credential + NFT; the library's wallet core pins the continuation to the input's FULL address (`checks.ak` `validate_spend_continuation`: `output.address == old_address`); the tests run that library check on the same payment | VC:363 `pass_core_keeps_wallet_address`, VC:367 `core_refuses_restaked_wallet_continuation` |
 | Resource exhaustion: unbounded datum | an oversized allow-list makes every spend too expensive | I2 bounds the allow-list to 8 and fails closed above it; 8 entries cost about 7 % of preprod's per-tx memory (below) | SBL:974 `reason_allowlist_over_8`, SBL:984 `pass_allowlist_8_entries` |
 | Resource exhaustion: unbounded inputs | many inputs or outputs | each fold is linear in the transaction, whose size the ledger caps (16,384 bytes); the agent builds and pays for its own transaction | none (bounded by the ledger) |
 | Resource exhaustion: cheap spam, UTxO contention | someone spends the wallet UTxO or the Settings UTxO first, again and again | liveness only, see the notes below: the wallet UTxO can be consumed by any ADA deposit (each costs the spammer a fee and at least min-ADA added to the wallet); the Settings UTxO only by its own governance keys | none (liveness) |
-| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | each check that a mutant in the table below removes or weakens has a test that fails without it (48 mutants: 37 for the rule's checks I1-I8, I11 and its failure path, 11 for `tighten_guard`; 46-48 were added with these tests); this covers the listed checks, not every expression | mutation test below |
+| Evaluation and grinding: lazy evaluation | a check that is written but never evaluated | each check that a mutant in the table below removes or weakens has a test that fails without it (49 mutants: 37 for the rule's checks I1-I8, I11 and its failure path, 11 for `tighten_guard`; 46-48 were added with these tests); this covers the listed checks, not every expression | mutation test below |
 | Evaluation and grinding: hash grinding on ordering | the submitter orders inputs (tx ids) so a check sees the wrong UTxO | no check depends on input or reference-input order or index: a look-alike Settings at the real Settings address, with a loose policy and listed first, is skipped; reordered inputs and outputs give the same verdict | VC:150 `reason_none_lookalike_listed_before_real_settings`, VC:154 `reason_loose_lookalike_first_does_not_admit_attacker`, VC:161 `reason_loose_lookalike_first_does_not_relax_cap`, VC:165 `fail_loose_lookalike_first_attacker`, VC:179 `reason_none_reordered_inputs_outputs`, VC:183 `reason_reordered_over_cap` |
 
 **Why the deposit guard (measured).** The library's `Deposit` runs every
@@ -180,7 +180,13 @@ marker).
   `mandate: payment exceeds the per-payment cap`. The Aiken tests above isolate
   the cap. This e2e wallet has no deposit guard: registering the rule, the
   period limit and the guard inline in one mint measured 18,824 bytes, over the
-  16,384-byte limit (reference scripts would fit it).
+  16,384-byte limit (reference scripts would fit it). Without the guard anyone
+  may deposit tokens into a stacked wallet (the library's `Deposit` needs no
+  signature when `depositors` is empty) until a spend no longer fits a
+  transaction (the "Token security" row above), so stacking is a tested
+  composition, not a deployable configuration, until the scripts are reference
+  scripts. `mintMandateWallet` keeps the guard unless `depositGuard: false` is
+  passed explicitly, and the deployment record stores which it is.
 - Off-chain: `mintMandateWallet({ periodLimit })` adds the second spender
   (`spenders` kept in key order: Yaci's indexer serves a two-entry map in
   another order than the ledger hashed, which broke the datum check of the
@@ -195,11 +201,11 @@ marker).
 
 `on-chain/scripts/mutate.py` rewrites one snippet of a validator per mutant,
 runs `aiken check`, and restores the file. A mutant is killed when at least one
-test fails. Run on 2026-12-12 (mutants 1-47 in one run, 48 re-run alone with
-`--only 48` after the first run was stopped by a time limit): **48 killed, 0 survived, 0 invalid of 48** (mutants 35-45
-weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
+test fails. Run on 2026-12-12, all 49 mutants in one run (re-run with
+`just -f on-chain/Justfile mutate`): **49 killed, 0 survived, 0 invalid of 49** (mutants 35-46
+weaken `tighten_guard`; 47-49 were added with the vulnerability-class tests).
 
-| # | Inv | Mutant | Failing tests (of 189) |
+| # | Inv | Mutant | Failing tests (of 193) |
 |---|---|---|---|
 | 1 | I3 | cap off by one (allows cap + 1) | 3 |
 | 2 | I3 | cap check removed | 17 |
@@ -221,7 +227,7 @@ weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 | 18 | I7 | expiry check ignored | 6 |
 | 19 | I1 | Settings address check removed | 3 |
 | 20 | I1 | Settings read from spent inputs too | 1 |
-| 21 | I1 | missing Settings approved | 8 |
+| 21 | I1 | missing Settings approved | 10 |
 | 22 | I2 | zero cap admitted | 5 |
 | 23 | I2 | allow-list bound off by one (9 admitted) | 1 |
 | 24 | I2 | empty allow-list admitted | 2 |
@@ -234,8 +240,8 @@ weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 | 31 | I11 | malformed pending next ignored | 4 |
 | 32 | I8 | registration marker unchecked | 1 |
 | 33 | I8 | other purposes accepted | 1 |
-| 34 | all | violations approved instead of failing | 44 |
-| 35 | I10 | guardian may raise the cap | 4 |
+| 34 | all | violations approved instead of failing | 45 |
+| 35 | I10 | guardian may raise the cap | 5 |
 | 36 | I10 | guardian may add recipients | 1 |
 | 37 | I10 | guardian may extend the expiry | 2 |
 | 38 | I10 | measured against current only (pending freeze can be undone) | 1 |
@@ -243,14 +249,15 @@ weaken `tighten_guard`; 46-48 were added with the vulnerability-class tests).
 | 40 | I10 | any signer accepted on the guardian path | 2 |
 | 41 | I10 | malformed proposal accepted | 2 |
 | 42 | I10 | guardian may close Settings | 1 |
-| 43 | I10 | only the last input decides (decoy Settings launders) | 14 |
-| 44 | I10 | any certificate accepted by publish | 2 |
-| 45 | I10 | refusals approved instead of failing | 2 |
-| 46 | I1 | Settings matched by policy only (other token name accepted) | 2 |
-| 47 | I1 | first reference input taken as the Settings (ordering) | 7 |
-| 48 | I5 | native assets compared by policy set only (dust swap) | 1 |
+| 43 | I10 | only the last input decides (decoy Settings launders) | 1 |
+| 44 | I10 | guardian path approves without a Settings input | 2 |
+| 45 | I10 | any certificate accepted by publish | 2 |
+| 46 | I10 | refusals approved instead of failing | 3 |
+| 47 | I1 | Settings matched by policy only (other token name accepted) | 4 |
+| 48 | I1 | first reference input taken as the Settings (ordering) | 9 |
+| 49 | I5 | native assets compared by policy set only (dust swap) | 1 |
 
-Failing tests are counted out of the 189 checks of `aiken check`.
+Failing tests are counted out of the 193 checks of `aiken check`.
 
 ## End to end on a Yaci devnet
 
@@ -298,7 +305,7 @@ the same run (the guardian's propose, the owner's apply after the delay).
 
 ## Cost and size
 
-- `tighten_guard`: 3,124 bytes (verbose traces, unparameterised).
+- `tighten_guard`: 3,299 bytes (verbose traces, unparameterised).
 - `settings_bound_limit`: 6,598 bytes with verbose traces (kept on purpose: the reason
   survives to the off-chain layer), 5,367 bytes with silent traces
   (`aiken build`, unparameterised `compiledCode`).
