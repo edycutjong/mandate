@@ -49,7 +49,7 @@ async function payment(
   ledger: EvaluationLedger,
   from: { address: string },
   to: string,
-  o: { claimLovelace?: bigint; fee?: string; ttl?: number; from?: number } = {},
+  o: { claimLovelace?: bigint; fee?: string; ttl?: number; from?: number; signer?: string } = {},
 ) {
   const [u] = await ledger.fetchAddressUTxOs(from.address);
   const claimed = [{ unit: "lovelace", quantity: String(o.claimLovelace ?? BigInt(u!.output.amount[0]!.quantity)) }];
@@ -60,6 +60,7 @@ async function payment(
   if (o.fee) b.setFee(o.fee);
   if (o.ttl !== undefined) b.invalidHereafter(o.ttl);
   if (o.from !== undefined) b.invalidBefore(o.from);
+  if (o.signer !== undefined) b.requiredSignerHash(o.signer);
   return b.complete();
 }
 
@@ -133,6 +134,13 @@ describe("evaluation ledger (preprod-eval)", () => {
     expect(await refusal(ledger.submitTx(await bob.w.signTx(unsigned)))).toMatch(/missing a witness for key/);
   });
 
+  it("refuses a transaction missing a required signer's witness", async () => {
+    const ledger = ledgerWith();
+    ledger.seed(alice.address, 20n * ADA, "alice");
+    const signed = await alice.w.signTx(await payment(ledger, alice, bob.address, { signer: paymentKeyHash(bob.address) }));
+    expect(await refusal(ledger.submitTx(signed))).toMatch(new RegExp(`missing a witness for key ${paymentKeyHash(bob.address)}`));
+  });
+
   it("refuses a witness whose signature is over another body", async () => {
     const ledger = ledgerWith();
     ledger.seed(alice.address, 20n * ADA, "alice");
@@ -150,6 +158,18 @@ describe("evaluation ledger (preprod-eval)", () => {
     const [u] = await ledger.fetchAddressUTxOs(alice.address);
     u!.output.amount = [{ unit: "lovelace", quantity: String(25n * ADA) }];
     expect(await refusal(ledger.submitTx(signed))).toMatch(/value not conserved: lovelace \+5000000/);
+  });
+
+  it("refuses a transaction that does not conserve a native asset", async () => {
+    const ledger = ledgerWith();
+    const unit = `${"ab".repeat(28)}6d`;
+    ledger.seed(alice.address, 20n * ADA, "alice");
+    const [u] = await ledger.fetchAddressUTxOs(alice.address);
+    u!.output.amount = [...u!.output.amount, { unit, quantity: "3" }];
+    const signed = await alice.w.signTx(await payment(ledger, alice, bob.address));
+    // The token disappears from the ledger's copy of the input: the outputs now create 3 from nothing.
+    u!.output.amount = u!.output.amount.filter((a) => a.unit !== unit);
+    expect(await refusal(ledger.submitTx(signed))).toMatch(/value not conserved: abababababababab… -3/);
   });
 
   it("refuses a fee under the minimum for the size (value still conserved)", async () => {
@@ -234,7 +254,7 @@ describe("evaluation ledger (preprod-eval)", () => {
         .complete();
       const unsigned = o.register ? editBody(built, addRuleRegistration) : built;
       const declared = cst.deserializeTx(unsigned).witnessSet().redeemers()!.values()[0]!.exUnits();
-      return { signed: await alice.w.signTx(unsigned), mem: Number(declared.mem()), steps: Number(declared.steps()) };
+      return { unsigned, signed: await alice.w.signTx(unsigned), mem: Number(declared.mem()), steps: Number(declared.steps()) };
     }
 
     it("refuses a redeemer whose declared budget is below what the evaluator measured", async () => {
@@ -287,6 +307,91 @@ describe("evaluation ledger (preprod-eval)", () => {
       const { signed } = await withdrawal(ledger, { register: true });
       expect(await refusal(ledger.submitTx(signed))).toMatch(/withdrawal from unregistered reward account/);
       expect(ledger.registered.size).toBe(0);
+    });
+
+    const okWithdraw = async () => ({ budgets: [{ purpose: "withdraw", index: 0, memory: 1, cpu: 1 }], failures: [] });
+    /** A registered rule account and a ledger whose collateral % is 0 (edited txs outgrow the collateral return). */
+    const registeredLedger = (override: Partial<typeof params> = {}) => {
+      const l = ledgerWith(okWithdraw, { collateralPercent: 0, ...override });
+      l.seed(alice.address, 20n * ADA, "alice");
+      l.registered.add(rewardAddress);
+      return l;
+    };
+
+    it("refuses more collateral inputs than the cap", async () => {
+      const ledger = registeredLedger({ maxCollateralInputs: 0 });
+      expect(await refusal(ledger.submitTx((await withdrawal(ledger)).signed))).toMatch(/1 collateral inputs over the max 0/);
+    });
+
+    it("refuses collateral at a script address", async () => {
+      const ledger = registeredLedger();
+      const scriptAddress = resolvePlutusScriptAddress({ code: rule.code, version: "V3" }, 0);
+      ledger.seed(scriptAddress, 10n * ADA, "locked collateral");
+      const [locked] = await ledger.fetchAddressUTxOs(scriptAddress);
+      const unsigned = editBody((await withdrawal(ledger)).unsigned, (body) => {
+        const coll = body.collateral()!;
+        coll.setValues([new cst.TransactionInput(cst.TransactionId(locked!.input.txHash), 0n)]);
+        body.setCollateral(coll);
+      });
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/collateral input is not at a key address/);
+    });
+
+    it("refuses a total collateral that is not the collateral balance", async () => {
+      const ledger = registeredLedger();
+      const unsigned = editBody((await withdrawal(ledger)).unsigned, (body) => body.setTotalCollateral(1n));
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/total collateral 1 is not the collateral balance/);
+    });
+
+    it("refuses a script withdrawal with no redeemer", async () => {
+      const ledger = registeredLedger();
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) =>
+        body.setWithdrawals(new Map([[rewardAddress as never, 0n]])),
+      );
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/script withdrawal .* has no redeemer/);
+    });
+
+    it("refuses a key withdrawal not signed by its stake key", async () => {
+      const ledger = registeredLedger();
+      const [bobRewards] = await bob.w.getRewardAddresses();
+      ledger.registered.add(bobRewards!);
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) =>
+        body.setWithdrawals(new Map([[bobRewards as never, 0n]])),
+      );
+      const stakeKey = String(cst.RewardAddress.fromAddress(cst.Address.fromBech32(bobRewards!))!.getPaymentCredential().hash);
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(new RegExp(`missing a witness for key ${stakeKey}`));
+    });
+
+    it("refuses a Plutus mint with no redeemer", async () => {
+      const ledger = registeredLedger();
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) =>
+        body.setMint(new Map([[`${ruleHash}6d` as never, 1n]])),
+      );
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(new RegExp(`mint under policy ${ruleHash} has no redeemer`));
+    });
+
+    it("refuses a non-zero withdrawal (every reward balance here is 0)", async () => {
+      const ledger = registeredLedger();
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) => body.setWithdrawals(new Map([[rewardAddress as never, 5n]])));
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/withdrawal of 5 from .*, whose balance is 0/);
+    });
+
+    it("refuses deregistering an unregistered credential", async () => {
+      const ledger = ledgerWith(passing);
+      ledger.seed(alice.address, 20n * ADA, "alice");
+      const unsigned = editBody(await payment(ledger, alice, bob.address), (body) => {
+        const cert = cst.Certificate.fromCore({ __typename: "StakeDeregistrationCertificate", stakeCredential: { type: 1, hash: ruleHash } } as never);
+        const certs = cst.CborSet.fromCore([], cst.Certificate.fromCore);
+        certs.setValues([cert]);
+        body.setCerts(certs);
+      });
+      expect(await refusal(ledger.submitTx(await alice.w.signTx(unsigned)))).toMatch(/deregistration of the unregistered/);
+    });
+
+    it("refuses when the evaluator returns no budget for a redeemer", async () => {
+      const ledger = ledgerWith(passing, { collateralPercent: 0 });
+      ledger.seed(alice.address, 20n * ADA, "alice");
+      ledger.registered.add(rewardAddress);
+      expect(await refusal(ledger.submitTx((await withdrawal(ledger)).signed))).toMatch(/returned no budget for withdraw\[0\]/);
     });
 
     it("refuses registering an already registered credential", async () => {
